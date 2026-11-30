@@ -72,9 +72,23 @@ cd web
 npm run dev
 ```
 
-Open http://localhost:5180 and drop your `.glb` on **Choose file**. Toggle blending, strips and parallax, or raise the instance count. URL options: `?api=webgl2`, `?src=file.glb`, `?cam=yaw,pitch,dist`.
+Open http://localhost:5180. It loads the gnome sample (`spec/samples/octim_gnome.glb`); drop your own `.glb` on **Choose file**. Toggle blending, strips and parallax, or raise the instance count. URL options: `?api=webgl2|three|three-webgl`, `?compare=webgpu,three` (side by side), `?src=file.glb`, `?cam=yaw,pitch,dist`.
 
 ### 3. Use it in your own app
+
+With three.js (`WebGPURenderer`, WebGPU or its WebGL2 fallback):
+
+```ts
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { instanceData } from "octim-web";
+import { OctimLoaderPlugin, setInstances } from "octim-web/three";
+
+const gltf = await new GLTFLoader().register((p) => new OctimLoaderPlugin(p)).loadAsync("gnome.glb");
+setInstances(gltf.scene.getObjectByProperty("type", "Mesh"), instanceData([[0, 0, 0], [5, 0, 0]]));
+scene.add(gltf.scene);
+```
+
+Without an engine (raw WebGPU):
 
 ```ts
 import { decode, decodeImages, instanceData, WebGPUImpostorRenderer } from "octim-web";
@@ -85,7 +99,7 @@ r.setInstances(instanceData([[0, 0, 0], [5, 0, 0]]));
 r.draw(renderPass, { viewProj, cameraPosition });
 ```
 
-WebGL2, the three.js plugin and the full API: [web/README.md](web/README.md#threejs). Baking from your own renderer in Python: [python/README.md](python/README.md).
+WebGL2, three.js details and the full API: [web/README.md](web/README.md). Baking from your own renderer in Python: [python/README.md](python/README.md).
 
 ## Status
 
