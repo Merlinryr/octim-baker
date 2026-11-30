@@ -3,3 +3,6 @@ __pycache__/
 .claude/settings.local.json
 blender/octim_blender/octim/
 dist/
+web/node_modules/
+web/dist/
+web/demo/local/

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>octim impostor viewer</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #1d2230; color: #d8dde8; font: 13px/1.4 system-ui, sans-serif; }
+    #views { display: flex; height: 100%; }
+    canvas { flex: 1; min-width: 0; height: 100%; display: block; touch-action: none; }
+    #panel { position: fixed; top: 8px; left: 8px; background: #0009; padding: 8px 10px; border-radius: 6px; }
+    #panel label { display: block; }
+    #cell { display: block; margin-top: 6px; width: 160px; height: 160px; background: repeating-conic-gradient(#444 0 25%, #333 0 50%) 0 0 / 16px 16px; }
+    #stats { white-space: pre; margin-top: 6px; font-family: ui-monospace, monospace; }
+  </style>
+</head>
+<body>
+  <div id="views"></div>
+  <div id="panel">
+    <label><input type="file" id="file" accept=".glb" /></label>
+    <label><input type="checkbox" id="blend" checked /> blend 3 views</label>
+    <label><input type="checkbox" id="strips" checked /> silhouette strips</label>
+    <label><input type="checkbox" id="parallax" checked /> depth parallax</label>
+    <label><input type="checkbox" id="card" /> show card (debug)</label>
+    <label><input type="checkbox" id="spin" /> auto rotate</label>
+    <label><input type="checkbox" id="preview" checked /> strip preview (nearest view)</label>
+    <label>instances <select id="count"><option>1</option><option>100</option><option>2500</option><option>10000</option></select></label>
+    <canvas id="cell" width="320" height="320"></canvas>
+    <div id="stats"></div>
+  </div>
+  <script type="module" src="./main.ts"></script>
+</body>
+</html>

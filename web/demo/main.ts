@@ -1,0 +1,227 @@
+// Viewer for OCTIM impostors. Query: ?api=webgpu|webgl2  ?compare (both side by side)  ?cam=yaw,pitch,dist  ?static  ?src=url.glb
+import sampleUrl from "../../spec/samples/tree.glb?url";
+import {
+  decode, decodeImages, instanceData, nearestView, stripRow, FLAG_BLEND, FLAG_DEBUG_CARD, FLAG_PARALLAX, FLAG_STRIPS,
+  WebGL2ImpostorRenderer, WebGPUImpostorRenderer, type DrawParams, type Impostor, type ImpostorImages,
+} from "../src/index";
+
+type View = { api: string; canvas: HTMLCanvasElement; render(p: DrawParams): void; setInstances(d: Float32Array): void };
+const q = new URLSearchParams(location.search);
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const BG = [0.114, 0.133, 0.188];
+
+function perspective(fovy: number, aspect: number, near: number, far: number, zeroToOne: boolean) {
+  const f = 1 / Math.tan(fovy / 2), m = new Float32Array(16);
+  m[0] = f / aspect; m[5] = f; m[11] = -1;
+  m[10] = zeroToOne ? far / (near - far) : (far + near) / (near - far);
+  m[14] = zeroToOne ? (far * near) / (near - far) : (2 * far * near) / (near - far);
+  return m;
+}
+function lookAt(eye: number[], target: number[]) {
+  const sub = (a: number[], b: number[]) => a.map((v, i) => v - b[i]);
+  const norm = (a: number[]) => { const l = Math.hypot(...a); return a.map((v) => v / l); };
+  const cross = (a: number[], b: number[]) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const dot = (a: number[], b: number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const z = norm(sub(eye, target)), x = norm(cross([0, 1, 0], z)), y = cross(z, x);
+  return new Float32Array([x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -dot(x, eye), -dot(y, eye), -dot(z, eye), 1]);
+}
+function mul(a: Float32Array, b: Float32Array) {
+  const m = new Float32Array(16);
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) m[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k];
+  return m;
+}
+
+async function webgpuView(canvas: HTMLCanvasElement, imp: Impostor, images: ImpostorImages): Promise<View> {
+  const adapter = await navigator.gpu?.requestAdapter();
+  if (!adapter) throw new Error("WebGPU not available");
+  const device = await adapter.requestDevice();
+  const ctx = canvas.getContext("webgpu")!;
+  const format = navigator.gpu.getPreferredCanvasFormat();
+  ctx.configure({ device, format, alphaMode: "opaque" });
+  const r = await WebGPUImpostorRenderer.create(device, format, imp, images);
+  let depth: GPUTexture | null = null;
+  return {
+    api: "WebGPU", canvas, setInstances: (d) => r.setInstances(d),
+    render(p) {
+      if (!depth || depth.width !== canvas.width || depth.height !== canvas.height) {
+        depth?.destroy();
+        depth = device.createTexture({ size: [canvas.width, canvas.height], format: "depth24plus", usage: GPUTextureUsage.RENDER_ATTACHMENT });
+      }
+      const enc = device.createCommandEncoder();
+      const pass = enc.beginRenderPass({
+        colorAttachments: [{ view: ctx.getCurrentTexture().createView(), loadOp: "clear", storeOp: "store", clearValue: [...BG, 1] }],
+        depthStencilAttachment: { view: depth.createView(), depthLoadOp: "clear", depthStoreOp: "store", depthClearValue: 1 },
+      });
+      r.draw(pass, p);
+      pass.end();
+      device.queue.submit([enc.finish()]);
+    },
+  };
+}
+
+function webgl2View(canvas: HTMLCanvasElement, imp: Impostor, images: ImpostorImages): View {
+  const gl = canvas.getContext("webgl2", { antialias: false, preserveDrawingBuffer: true });
+  if (!gl) throw new Error("WebGL2 not available");
+  const r = new WebGL2ImpostorRenderer(gl, imp, images);
+  return {
+    api: "WebGL2", canvas, setInstances: (d) => r.setInstances(d),
+    render(p) {
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.clearColor(BG[0], BG[1], BG[2], 1);
+      gl.enable(gl.DEPTH_TEST);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      r.draw(p);
+    },
+  };
+}
+
+async function load(buffer: ArrayBuffer) {
+  const imp = decode(buffer);
+  const images = await decodeImages(imp);
+  const apis = q.has("compare") ? ["webgpu", "webgl2"] : [q.get("api") ?? "webgpu"];
+  $("views").replaceChildren();
+  const views: View[] = [];
+  for (const api of apis) {
+    const canvas = document.createElement("canvas");
+    $("views").append(canvas);
+    try {
+      views.push(api === "webgl2" ? webgl2View(canvas, imp, images) : await webgpuView(canvas, imp, images));
+    } catch (e) {
+      if (api !== "webgpu" || q.has("compare")) throw e;
+      console.warn("WebGPU failed, falling back to WebGL2:", e);
+      const fresh = document.createElement("canvas"); // a canvas keeps its first context type
+      canvas.replaceWith(fresh);
+      views.push(webgl2View(fresh, imp, images));
+    }
+  }
+  return { imp, images, views };
+}
+
+let state: Awaited<ReturnType<typeof load>>;
+let [yaw, pitch, dist] = (q.get("cam") ?? "0.6,0.25,0").split(",").map(Number);
+let frames = 0, last = performance.now(), fps = 0;
+
+function instances(imp: Impostor) {
+  const n = Math.round(Math.sqrt(Number($<HTMLSelectElement>("count").value)));
+  const step = imp.radius * 2.2, pos: number[][] = [];
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++)
+    pos.push([imp.center[0] + (i - (n - 1) / 2) * step, imp.center[1], imp.center[2] + (j - (n - 1) / 2) * step]);
+  return instanceData(pos);
+}
+
+function frame() {
+  const { imp, views } = state;
+  if ($<HTMLInputElement>("spin").checked) yaw += 0.004;
+  const d = dist || imp.radius * 4, t = imp.center;
+  const eye = [t[0] + d * Math.cos(pitch) * Math.sin(yaw), t[1] + d * Math.sin(pitch), t[2] + d * Math.cos(pitch) * Math.cos(yaw)];
+  const flags = ($<HTMLInputElement>("blend").checked ? FLAG_BLEND : 0) | ($<HTMLInputElement>("strips").checked ? FLAG_STRIPS : 0)
+    | ($<HTMLInputElement>("parallax").checked ? FLAG_PARALLAX : 0) | ($<HTMLInputElement>("card").checked ? FLAG_DEBUG_CARD : 0);
+  for (const v of views) {
+    const c = v.canvas;
+    const w = Math.round(c.clientWidth * devicePixelRatio), h = Math.round(c.clientHeight * devicePixelRatio);
+    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+    const proj = perspective(0.8, w / h, imp.radius * 0.05, imp.radius * 400, v.api === "WebGPU");
+    v.render({ viewProj: mul(proj, lookAt(eye, [...t])), cameraPosition: eye, flags });
+  }
+  const preview = $<HTMLInputElement>("preview").checked;
+  $("cell").hidden = !preview;
+  const cellInfo = preview ? drawCell(imp, state.images, eye.map((v, k) => v - t[k])) : "";
+  frames++;
+  const now = performance.now();
+  if (now - last > 500) { fps = (frames * 1000) / (now - last); frames = 0; last = now; }
+  $("stats").textContent = `${views.map((v) => v.api).join(" | ")}  ${fps.toFixed(0)} fps\n${imp.grid}x${imp.grid} ${imp.layout}, R ${imp.radius.toFixed(2)}${cellInfo}`;
+  if (!q.has("static")) requestAnimationFrame(frame);
+}
+
+/** Panel preview: the atlas cell of the view nearest to the camera, with its baked strips on top. */
+function drawCell(imp: Impostor, images: ImpostorImages, toward: number[]) {
+  const len = Math.hypot(...toward), [i, j] = nearestView(imp, toward.map((v) => v / len));
+  const canvas = $<HTMLCanvasElement>("cell"), ctx = canvas.getContext("2d")!, W = canvas.width;
+  const n = imp.grid, S = images.albedo.width / n, view = j * n + i;
+  ctx.clearRect(0, 0, W, W);
+  ctx.drawImage(images.albedo, i * S, (n - 1 - j) * S, S, S, 0, 0, W, W); // j = 0 is the bottom image row
+  ctx.fillStyle = "rgba(255,140,25,0.25)";
+  ctx.strokeStyle = "rgba(255,140,25,0.95)";
+  ctx.lineWidth = 2;
+  let area = 0;
+  for (let row = 0; row < 8; row++) {
+    const e = stripRow(imp, view, row);
+    if (!e) continue;
+    area += (e[1] - e[0]) / 8;
+    const y = W * (1 - (row + 1) / 8);
+    ctx.fillRect(e[0] * W, y, (e[1] - e[0]) * W, W / 8);
+    ctx.strokeRect(e[0] * W + 1, y + 1, (e[1] - e[0]) * W - 2, W / 8 - 2);
+  }
+  return `
+view (${i}, ${j}): strips ${(area * 100).toFixed(0)}% of card`;
+}
+
+/** Debug-card mode: share of the full card that the strips rasterize, and share that passes the alpha test. */
+(window as any).octimCard = () => {
+  const count = (strips: boolean) => {
+    $<HTMLInputElement>("card").checked = true;
+    $<HTMLInputElement>("strips").checked = strips;
+    frame();
+    const v = state.views[0], c = document.createElement("canvas");
+    c.width = v.canvas.width; c.height = v.canvas.height;
+    const ctx = c.getContext("2d")!;
+    ctx.drawImage(v.canvas, 0, 0);
+    const d = ctx.getImageData(0, 0, c.width, c.height).data;
+    let red = 0, green = 0;
+    for (let i = 0; i < d.length; i += 4) { if (d[i] > 180 && d[i + 1] < 100) red++; else if (d[i + 1] > 180 && d[i] < 100) green++; }
+    return red + green;
+  };
+  const full = count(false), strips = count(true);
+  $<HTMLInputElement>("card").checked = false;
+  $<HTMLInputElement>("strips").checked = true;
+  frame();
+  return { fullCard: full, strips, share: strips / full };
+};
+
+/** Compare mode: share of pixels whose colour differs by more than 8/255 between the two views. */
+(window as any).octimDiff = () => {
+  frame();
+  const [a, b] = state.views.map((v) => {
+    const c = document.createElement("canvas");
+    c.width = v.canvas.width; c.height = v.canvas.height;
+    const ctx = c.getContext("2d")!;
+    ctx.drawImage(v.canvas, 0, 0);
+    return ctx.getImageData(0, 0, c.width, c.height).data;
+  });
+  const isBg = (d: Uint8ClampedArray, i: number) => Math.abs(d[i] - 29) + Math.abs(d[i + 1] - 34) + Math.abs(d[i + 2] - 48) <= 6;
+  let differing = 0, covered = 0;
+  for (let i = 0; i < a.length; i += 4) {
+    if (!isBg(a, i) || !isBg(b, i)) covered++;
+    if (Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2])) > 8) differing++;
+  }
+  return { pixels: a.length / 4, covered, differing, shareOfPixels: differing / (a.length / 4), shareOfCovered: differing / covered };
+};
+
+async function start(buffer: ArrayBuffer) {
+  state = await load(buffer);
+  const apply = () => state.views.forEach((v) => v.setInstances(instances(state.imp)));
+  $("count").onchange = apply;
+  apply();
+  (window as any).octim = state;
+  frame();
+}
+
+$("file").onchange = async (e) => {
+  const f = (e.target as HTMLInputElement).files?.[0];
+  if (f) await start(await f.arrayBuffer());
+};
+let drag: { x: number; y: number } | null = null;
+addEventListener("pointerdown", (e) => { if ((e.target as HTMLElement).tagName === "CANVAS") drag = { x: e.clientX, y: e.clientY }; });
+addEventListener("pointerup", () => (drag = null));
+addEventListener("pointermove", (e) => {
+  if (!drag) return;
+  yaw -= (e.clientX - drag.x) * 0.01;
+  pitch = Math.min(1.55, Math.max(-1.55, pitch + (e.clientY - drag.y) * 0.01));
+  drag = { x: e.clientX, y: e.clientY };
+  if (q.has("static")) frame();
+});
+addEventListener("wheel", (e) => {
+  dist = (dist || state.imp.radius * 4) * (e.deltaY > 0 ? 1.1 : 0.9);
+  if (q.has("static")) frame();
+});
+start(await (await fetch(q.get("src") ?? sampleUrl)).arrayBuffer()).catch((e) => { $("stats").textContent = String(e); throw e; });
