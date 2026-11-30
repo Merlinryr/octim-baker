@@ -4,7 +4,7 @@
 
 A single `.glb` holds a complete octahedral impostor: two view atlases, a silhouette strip table and a strip-card mesh. Engines that know the extension draw a 3-view blended impostor. Other glTF viewers draw a flat card showing the front view.
 
-Background: [research note](../docs/research/2026-11-30_OCTAHEDRAL_IMPOSTORS.md). Schema: [schema/OCTIM_octahedral_impostor.schema.json](schema/OCTIM_octahedral_impostor.schema.json). Reference sample and test vectors: [samples/](samples/), made by [tools/make_sample.py](tools/make_sample.py).
+Background: [research note](../docs/research/2026-11-30_OCTAHEDRAL_IMPOSTORS.md). Schema: [schema/OCTIM_octahedral_impostor.schema.json](schema/OCTIM_octahedral_impostor.schema.json). Demo sample and test vectors: [samples/](samples/). [tools/make_sample.py](tools/make_sample.py) builds an analytic reference sample with self-checks.
 
 The key words MUST, SHOULD and MAY are used as in RFC 2119.
 

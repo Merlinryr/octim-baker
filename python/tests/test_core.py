@@ -180,7 +180,7 @@ def test_baker_rejects_bad_input():
 
 
 def test_inspect_spec_sample():
-    report = inspect((SPEC / "samples" / "tree.glb").read_bytes())
+    report = inspect((SPEC / "samples" / "octim_gnome.glb").read_bytes())
     assert report["ok"], report
     assert 0 < report["strip_area"]["mean"] < 1
 
