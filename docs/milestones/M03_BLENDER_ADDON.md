@@ -18,6 +18,7 @@
 ## Verification (built right)
 - [ ] V1: Headless bake of a test tree yields a `.glb` that passes the M01 checks.
 - [ ] V2: Scene is unchanged after bake (materials, camera, render settings).
+- [ ] V3: Kvyverse's tree (Quaternius CC0) baked with its settings gives a strip table equal to its published `impostor_data.json` (moved from M02 V2). Needs the full kvyverse `impostor_data.json`; the repo only has a shortened excerpt.
 
 ## Validation (built the right thing)
 - [ ] VA1: User bakes 3 different assets (tree, rock, hard-surface) without docs; signal: usable results, no manual fixes.

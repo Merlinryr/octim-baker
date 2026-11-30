@@ -1,0 +1,14 @@
+[project]
+name = "octim"
+version = "0.1.0"
+description = "Bake OCTIM_octahedral_impostor GLB files from rendered views"
+requires-python = ">=3.11"
+dependencies = ["numpy"]
+
+[project.optional-dependencies]
+webp = ["Pillow"]
+dev = ["pytest", "Pillow"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

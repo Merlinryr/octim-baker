@@ -1,0 +1,141 @@
+"""GLB read/write for OCTIM_octahedral_impostor v1 (spec §2, §4.5, §5-§7)."""
+import io
+import json
+import struct
+import zlib
+
+import numpy as np
+
+from .grid import dir_to_grid
+from .pixels import ROWS
+
+EXT = "OCTIM_octahedral_impostor"
+VERSION = 1
+
+
+def strip_card(radius, grid, layout):
+    """Spec §7: 8 strips x 4 vertices, 16 triangles, card plane z = 0 facing +Z."""
+    fi, fj = (int(np.floor(g + 0.5)) for g in dir_to_grid(np.array([0.0, 0.0, 1.0]), grid, layout))
+    pos, uv0, strip, idx = [], [], [], []
+    for row in range(ROWS):
+        base = len(pos)
+        for side, top in ((0, 0), (1, 0), (1, 1), (0, 1)):
+            y01 = (row + top) / ROWS
+            pos.append((radius * (2 * side - 1), radius * (2 * y01 - 1), 0.0))
+            uv0.append(((fi + side) / grid, 1 - (fj + y01) / grid))
+            strip.append((side, 2 * row + top))
+        idx += [base, base + 1, base + 2, base, base + 2, base + 3]
+    return (np.array(pos, "<f4"), np.array(uv0, "<f4"), np.array(strip, "<f4"), np.array(idx, "<u2"))
+
+
+def png(rgba):
+    """Minimal deterministic RGBA8 PNG encoder (Sub filter, zlib level 6); no Pillow needed."""
+    h, w, _ = rgba.shape
+    rows = np.ascontiguousarray(rgba, np.uint8).reshape(h, w * 4)
+    filt = rows.copy()
+    filt[:, 4:] = rows[:, 4:] - rows[:, :-4]  # uint8 wraps mod 256, as PNG requires
+    raw = np.hstack([np.ones((h, 1), np.uint8), filt]).tobytes()
+
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
+
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b""))
+
+
+def webp(rgba):
+    try:
+        from PIL import Image
+    except ImportError as e:
+        raise RuntimeError("image_format 'webp' needs Pillow; use 'png' or install Pillow") from e
+    b = io.BytesIO()
+    Image.fromarray(np.ascontiguousarray(rgba, np.uint8), "RGBA").save(b, "WEBP", lossless=True, exact=True, method=4)
+    return b.getvalue()
+
+
+def write(albedo, normal_depth, words, silhouette, *, grid, layout, radius, center,
+          alpha_cutoff=0.5, image_format="png", name="impostor"):
+    """albedo, normal_depth: uint8 (W, W, 4) atlases. words: (N*N, 2) uint32 [L, R]. Returns GLB bytes."""
+    if image_format not in ("png", "webp"):
+        raise ValueError(f"image_format must be 'png' or 'webp', got {image_format!r}")
+    encode, mime = (png, "image/png") if image_format == "png" else (webp, "image/webp")
+    pos, uv0, strip, idx = strip_card(radius, grid, layout)
+    blobs = [  # (bytes, bufferView target, accessor fields or None)
+        (pos.tobytes(), 34962, dict(componentType=5126, type="VEC3", count=len(pos),
+                                    min=pos.min(0).tolist(), max=pos.max(0).tolist())),
+        (uv0.tobytes(), 34962, dict(componentType=5126, type="VEC2", count=len(uv0))),
+        (strip.tobytes(), 34962, dict(componentType=5126, type="VEC2", count=len(strip))),
+        (idx.tobytes(), 34963, dict(componentType=5123, type="SCALAR", count=len(idx))),
+        # [L, R] uint32 little-endian == UNSIGNED_SHORT VEC4 (spec §5)
+        (np.asarray(words, "<u4").tobytes(), None, dict(componentType=5123, type="VEC4", count=grid * grid)),
+        (np.asarray(silhouette, "<f4").tobytes(), None, dict(componentType=5126, type="SCALAR", count=grid * grid)),
+        (encode(albedo), None, None),
+        (encode(normal_depth), None, None),
+    ]
+    bin_, views, accessors = b"", [], []
+    for data, target, acc in blobs:
+        view = dict(buffer=0, byteOffset=len(bin_), byteLength=len(data))
+        if target:
+            view["target"] = target
+        views.append(view)
+        if acc:
+            accessors.append(dict(bufferView=len(views) - 1, **acc))
+        bin_ += data + b"\0" * (-len(data) % 4)  # keeps every bufferView 4-byte aligned (spec §5)
+    if image_format == "png":
+        textures = [{"sampler": 0, "source": 0}, {"sampler": 0, "source": 1}]
+        used, required = [EXT], []
+    else:
+        textures = [{"sampler": 0, "extensions": {"EXT_texture_webp": {"source": k}}} for k in (0, 1)]
+        used, required = [EXT, "EXT_texture_webp"], ["EXT_texture_webp"]
+    gltf = {
+        "asset": {"version": "2.0", "generator": "octim"},
+        "extensionsUsed": used,
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"name": name, "mesh": 0, "translation": [float(c) for c in center]}],
+        "meshes": [{
+            "name": name,
+            "primitives": [{"attributes": {"POSITION": 0, "TEXCOORD_0": 1, "_STRIP": 2}, "indices": 3, "material": 0}],
+            "extensions": {EXT: {
+                "version": VERSION, "layout": layout, "grid": grid, "radius": float(radius),
+                "center": [float(c) for c in center], "alphaCutoff": alpha_cutoff,
+                "albedo": {"index": 0}, "normalDepth": {"index": 1}, "strips": 4, "silhouette": 5,
+            }},
+        }],
+        "materials": [{
+            "name": f"{name}_fallback",
+            "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicFactor": 0.0, "roughnessFactor": 1.0},
+            "alphaMode": "MASK", "alphaCutoff": alpha_cutoff, "doubleSided": True,
+        }],
+        "samplers": [{"magFilter": 9729, "minFilter": 9987, "wrapS": 33071, "wrapT": 33071}],
+        "textures": textures,
+        "images": [{"bufferView": 6, "mimeType": mime}, {"bufferView": 7, "mimeType": mime}],
+        "accessors": accessors,
+        "bufferViews": views,
+        "buffers": [{"byteLength": len(bin_)}],
+    }
+    if required:
+        gltf["extensionsRequired"] = required
+    js = json.dumps(gltf, separators=(",", ":")).encode()
+    js += b" " * (-len(js) % 4)
+    return (struct.pack("<III", 0x46546C67, 2, 12 + 8 + len(js) + 8 + len(bin_))
+            + struct.pack("<II", len(js), 0x4E4F534A) + js
+            + struct.pack("<II", len(bin_), 0x004E4942) + bin_)
+
+
+def read(data):
+    """Returns (gltf dict, BIN chunk bytes). Raises ValueError on a malformed GLB."""
+    if len(data) < 20 or data[:4] != b"glTF":
+        raise ValueError("not a GLB file")
+    _, version, total = struct.unpack_from("<III", data)
+    if version != 2 or total > len(data):
+        raise ValueError(f"unsupported GLB (version {version}) or truncated file")
+    jlen, jtype = struct.unpack_from("<II", data, 12)
+    if jtype != 0x4E4F534A:
+        raise ValueError("first GLB chunk is not JSON")
+    gltf = json.loads(data[20:20 + jlen])
+    bin_ = b""
+    if 20 + jlen + 8 <= total:
+        blen, _ = struct.unpack_from("<II", data, 20 + jlen)
+        bin_ = data[28 + jlen:28 + jlen + blen]
+    return gltf, bin_

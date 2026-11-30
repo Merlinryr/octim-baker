@@ -8,7 +8,7 @@
 - Enables: none
 
 ## Requirements
-- [ ] R1: Python plugin vendors the M02 package.
+- [ ] R1: Python plugin vendors the M02 package; detects missing numpy and shows the `c4dpy -m pip install numpy` steps.
 - [ ] R2: Same options and defaults as M03.
 - [ ] R3: Renders the four passes per view via multi-pass; restores the document after.
 - [ ] R4: Headless bake via `c4dpy` with a JSON config.

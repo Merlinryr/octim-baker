@@ -1,0 +1,91 @@
+"""Check a GLB against OCTIM_octahedral_impostor v1 and report its contents (reference decoder)."""
+import io
+import struct
+
+import numpy as np
+
+from .glb import EXT, VERSION, read
+from .pixels import EDGE_ALPHA, decode_strips
+
+
+def image_size(blob, mime):
+    if mime == "image/png" and blob[:8] == b"\x89PNG\r\n\x1a\n":
+        return struct.unpack(">II", blob[16:24])
+    try:
+        from PIL import Image
+        return Image.open(io.BytesIO(blob)).size
+    except Exception:
+        return None
+
+
+def inspect(data):
+    """Returns a JSON-friendly report: {"ok", "errors", "params", "images", "strip_area"}."""
+    errors = []
+    try:
+        gltf, bin_ = read(data)
+    except ValueError as e:
+        return {"ok": False, "errors": [str(e)]}
+    meshes = [m for m in gltf.get("meshes", []) if EXT in m.get("extensions", {})]
+    if len(meshes) != 1:
+        return {"ok": False, "errors": [f"expected 1 mesh with {EXT}, found {len(meshes)}"]}
+    mesh, ext = meshes[0], meshes[0]["extensions"][EXT]
+    missing = [k for k in ("version", "layout", "grid", "radius", "center", "albedo", "normalDepth",
+                           "strips", "silhouette") if k not in ext]
+    if missing:
+        return {"ok": False, "errors": [f"extension misses {missing}"]}
+    if ext["version"] > VERSION:
+        return {"ok": False, "errors": [f"version {ext['version']} is newer than {VERSION}"]}
+    n, cutoff = ext["grid"], ext.get("alphaCutoff", 0.5)
+    if ext["layout"] not in ("hemi", "full"):
+        errors.append(f"layout {ext['layout']!r} is not 'hemi' or 'full'")
+    if not (isinstance(n, int) and n >= 2):
+        errors.append(f"grid {n!r} is not an integer >= 2")
+        n = 2
+    if not ext["radius"] > 0:
+        errors.append("radius must be > 0")
+    if not EDGE_ALPHA < cutoff <= 1:
+        errors.append(f"alphaCutoff {cutoff} must be above {EDGE_ALPHA}")
+    if len(mesh.get("primitives", [])) != 1:
+        errors.append("the extension mesh must have exactly 1 primitive")
+    elif "_STRIP" not in mesh["primitives"][0].get("attributes", {}):
+        errors.append("primitive has no _STRIP attribute")
+
+    def accessor(idx, ctype, atype, offset_align):
+        acc = gltf["accessors"][idx]
+        if (acc["componentType"], acc["type"], acc["count"]) != (ctype, atype, n * n):
+            errors.append(f"accessor {idx}: expected {ctype} {atype} x{n * n}")
+            return None
+        view = gltf["bufferViews"][acc["bufferView"]]
+        start = view.get("byteOffset", 0) + acc.get("byteOffset", 0)
+        if start % offset_align:
+            errors.append(f"accessor {idx}: data must start at a multiple of {offset_align} bytes")
+            return None
+        return start
+
+    strips_at = accessor(ext["strips"], 5123, "VEC4", 4)
+    sil_at = accessor(ext["silhouette"], 5126, "SCALAR", 4)
+    images = {}
+    for key in ("albedo", "normalDepth"):
+        tex = gltf["textures"][ext[key]["index"]]
+        src = tex.get("source", tex.get("extensions", {}).get("EXT_texture_webp", {}).get("source"))
+        img = gltf["images"][src]
+        view = gltf["bufferViews"][img["bufferView"]]
+        blob = bin_[view.get("byteOffset", 0):view.get("byteOffset", 0) + view["byteLength"]]
+        size = image_size(blob, img.get("mimeType"))
+        images[key] = {"mimeType": img.get("mimeType"), "size": size}
+        if size is None:
+            errors.append(f"{key}: image size unreadable")
+        elif size[0] != size[1] or size[0] % n or (size[0] // n) % 8:
+            errors.append(f"{key}: {size} is not square with a cell size that is a multiple of 8")
+    report = {"ok": False, "errors": errors, "params": {k: ext[k] for k in ("version", "layout", "grid", "radius", "center")}
+              | {"alphaCutoff": cutoff}, "images": images}
+    if strips_at is not None:
+        words = np.frombuffer(bin_, "<u4", n * n * 2, strips_at).reshape(-1, 2)
+        area = [sum(r[1] - r[0] for r in decode_strips(int(L), int(R)) if r) / 8 for L, R in words]
+        report["strip_area"] = {"mean": round(float(np.mean(area)), 4), "min": round(float(np.min(area)), 4),
+                                "max": round(float(np.max(area)), 4)}
+    if sil_at is not None:
+        sil = np.frombuffer(bin_, "<f4", n * n, sil_at)
+        report["silhouette"] = {"min": round(float(sil.min()), 4), "max": round(float(sil.max()), 4)}
+    report["ok"] = not errors
+    return report

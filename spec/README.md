@@ -113,7 +113,7 @@ up    = cross(f, right)
 
 ### 4.4 Empty texels
 
-Texels with coverage 0 MUST NOT be left black. Writers MUST fill RGB of both atlases, and the depth, from the nearest covered texels in the **same cell**. The reference fills ring by ring, using the mean of the filled 4-neighbours. Without this, filtering, mips and the parallax step read garbage at the outline. A cell with no coverage at all gets depth 0.5.
+Texels with coverage 0 MUST NOT be left black. Writers MUST fill RGB of both atlases, and the depth, from the nearest covered texels in the **same cell**. The reference ([python/octim](../python/octim/pixels.py)) copies the nearest covered texel (jump flooding). Without this, filtering, mips and the parallax step read garbage at the outline. A cell with no coverage at all gets depth 0.5.
 
 ### 4.5 Images and sampling
 

@@ -12,7 +12,7 @@ Status: `Planned` · `In progress` · `Done` · `Dropped`. Each milestone has a 
 | # | Milestone | State | Record |
 |---|---|---|---|
 | M01 | Impostor format spec | Done | [M01_FORMAT_SPEC.md](milestones/M01_FORMAT_SPEC.md) |
-| M02 | Python core and CLI | Planned | [M02_PYTHON_CORE.md](milestones/M02_PYTHON_CORE.md) |
+| M02 | Python core and CLI | In progress | [M02_PYTHON_CORE.md](milestones/M02_PYTHON_CORE.md) |
 | M03 | Blender addon | Planned | [M03_BLENDER_ADDON.md](milestones/M03_BLENDER_ADDON.md) |
 | M04 | Web decoder and reference renderer | Planned | [M04_WEB_RUNTIME.md](milestones/M04_WEB_RUNTIME.md) |
 | M05 | three.js and Babylon adapters | Planned | [M05_ENGINE_ADAPTERS.md](milestones/M05_ENGINE_ADAPTERS.md) |
