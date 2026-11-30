@@ -24,12 +24,14 @@ class OctimSettings(bpy.types.PropertyGroup):
         ("png", "PNG", "Core glTF, works everywhere"),
         ("webp", "WebP", "Smaller, needs EXT_texture_webp support in the viewer"),
         ("ktx2", "KTX2", "Smallest, GPU-compressed (~2.7x less memory); needs the ktx tool on PATH and a KTX2 transcoder in the viewer")])
+    half: BoolProperty(name="Half-res file for phones", default=False,
+                       description="Also write <output>_half.glb: views at half resolution, a quarter of the memory and download")
     show_strips: BoolProperty(name="Show strips", default=False, update=preview.redraw,
                               description="Overlay the strips of the baked view nearest to you, read from Output")
 
     def options(self):
         return dict(grid=self.grid, cell=int(self.cell), layout=self.layout, samples=self.samples,
-                    alpha_cutoff=self.alpha_cutoff, image_format=self.image_format)
+                    alpha_cutoff=self.alpha_cutoff, image_format=self.image_format, half=self.half)
 
 
 class OCTIM_OT_bake(bpy.types.Operator):
@@ -103,13 +105,15 @@ class OCTIM_OT_bake(bpy.types.Operator):
         context.window_manager.progress_end()
         context.workspace.status_text_set(None)
 
-    def _finish(self, context, data):
+    def _finish(self, context, files):
         path = bpy.path.abspath(context.scene.octim.output)
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-        with open(path, "wb") as fh:
-            fh.write(data)
+        stem, ext = os.path.splitext(path)
+        for suffix, data in files.items():
+            with open(stem + suffix + ext, "wb") as fh:
+                fh.write(data)
         preview.redraw()
-        self.report({"INFO"}, f"Impostor written: {path} ({len(data) // 1024} KB)")
+        self.report({"INFO"}, "Impostor written: " + ", ".join(f"{stem + k + ext} ({len(v) // 1024} KB)" for k, v in files.items()))
         return {"FINISHED"}
 
 
@@ -119,7 +123,7 @@ class OCTIM_PT_panel(bpy.types.Panel):
 
     def draw(self, context):
         s, col = context.scene.octim, self.layout.column()
-        for prop in ("grid", "cell", "layout", "samples", "alpha_cutoff", "image_format", "output"):
+        for prop in ("grid", "cell", "layout", "samples", "alpha_cutoff", "image_format", "half", "output"):
             col.prop(s, prop)
         n, px = s.grid, int(s.cell)
         col.label(text=f"Atlas {n * px} x {n * px} px, {n * n} views", icon="INFO")

@@ -11,7 +11,7 @@ from octim import Baker, bounding_sphere, inspect
 from octim.__main__ import main
 from octim.glb import pages, png, read, strip_card
 from octim.grid import cell_to_dir, dir_to_grid, frame_basis
-from octim.pixels import decode_strips, smooth_fill, strips_and_silhouette, unpremultiply
+from octim.pixels import decode_strips, half_res, smooth_fill, strips_and_silhouette, unpremultiply
 
 SPEC = Path(__file__).resolve().parents[2] / "spec"
 
@@ -221,6 +221,27 @@ def test_background_depth_on_edges_is_filled():
     assert inspect(b.glb())["ok"]
 
 
+def test_half_resolution_file():
+    b = small_baker(cell=16)
+    files = b.glbs(half=True)
+    assert set(files) == {"", "_half"} and b.glbs().keys() == {""}
+    full, half = inspect(files[""]), inspect(files["_half"])
+    assert full["ok"] and half["ok"], half
+    assert tuple(full["images"]["albedo"]["size"]) == (32, 32) and tuple(half["images"]["albedo"]["size"]) == (16, 16)
+    assert half["strip_area"] == full["strip_area"]  # strips and silhouette are per view, in cell units
+    with pytest.raises(ValueError):
+        small_baker(cell=8).glb(half=True)  # 4 px views would break the multiple-of-8 rule
+
+
+def test_half_res_renormalizes_normals():
+    nd = np.zeros((2, 2, 4), np.uint8)
+    nd[0, 0, :3], nd[1, 1, :3] = (255, 128, 128), (128, 255, 128)  # +X and +Y average to a short vector
+    nd[..., 3] = [[10, 20], [30, 40]]
+    alb, out = half_res(np.full((2, 2, 4), 100, np.uint8), nd)
+    n = out[0, 0, :3] / 127.5 - 1
+    assert alb.shape == (1, 1, 4) and abs(np.linalg.norm(n) - 1) < 0.02 and out[0, 0, 3] == 25
+
+
 def test_baker_rejects_bad_input():
     with pytest.raises(ValueError):
         Baker(radius=1, center=[0, 0, 0], cell=12)
@@ -249,15 +270,16 @@ def test_inspect_rejects_newer_version():
 def test_cli_views_encode_inspect(tmp_path, capsys):
     assert main(["views", "--radius", "1", "--center", "0", "1", "0", "--grid", "2"]) == 0
     assert len(json.loads(capsys.readouterr().out)["views"]) == 4
-    n, s = 2, 8
+    n, s = 2, 16
     alpha = np.zeros((n, n, s, s))
     alpha[..., 2:6, 2:6] = 1
     np.savez(tmp_path / "p.npz", color=np.full((n, n, s, s, 3), 0.5), alpha=alpha,
              normal=np.tile([0, 0, 1.0], (n, n, s, s, 1)), distance=np.full((n, n, s, s), 1.0))
     (tmp_path / "c.json").write_text(json.dumps({"radius": 1, "center": [0, 1, 0]}))
     out = tmp_path / "o.glb"
-    assert main(["encode", str(tmp_path / "p.npz"), "--config", str(tmp_path / "c.json"), "-o", str(out)]) == 0
+    assert main(["encode", str(tmp_path / "p.npz"), "--config", str(tmp_path / "c.json"), "-o", str(out), "--half"]) == 0
     assert json.loads(capsys.readouterr().out)["ok"]
+    assert inspect((tmp_path / "o_half.glb").read_bytes())["ok"]
     assert main(["inspect", str(out)]) == 0
     capsys.readouterr()
     (tmp_path / "bad.glb").write_bytes(b"nope")

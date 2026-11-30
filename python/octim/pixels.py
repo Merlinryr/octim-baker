@@ -39,6 +39,16 @@ def to_srgb(c):
     return np.where(c <= 0.0031308, c * 12.92, 1.055 * np.power(c, 1 / 2.4) - 0.055)
 
 
+def half_res(albedo, normal_depth):
+    """2x2 box downsample of both uint8 atlases (never crosses cells: cell sizes are even); normals renormalized.
+    shortcut: sRGB albedo is averaged as stored, slightly darker than a linear average; average in linear if it shows."""
+    box = lambda a: a.reshape(a.shape[0] // 2, 2, a.shape[1] // 2, 2, -1).astype(np.float32).mean((1, 3))
+    alb, nd = box(albedo), box(normal_depth)
+    n = nd[..., :3] / 127.5 - 1
+    nd[..., :3] = (n / np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-6) * 0.5 + 0.5) * 255
+    return alb.round().astype(np.uint8), nd.round().clip(0, 255).astype(np.uint8)
+
+
 def strips_and_silhouette(a8):
     """Spec §5-§6 for one cell from its 8-bit alpha. Returns (L, R, silhouette)."""
     s = a8.shape[0]

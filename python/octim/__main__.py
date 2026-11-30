@@ -2,7 +2,7 @@
 failures print {"ok": false, "errors": [...]} and exit 1 (bad arguments: usage text, exit 2).
 
   python -m octim views --radius R --center X Y Z [--grid 8] [--layout hemi]
-  python -m octim encode passes.npz --config bake.json -o out.glb [--format png|webp|ktx2]
+  python -m octim encode passes.npz --config bake.json -o out.glb [--format png|webp|ktx2] [--half]
   python -m octim inspect file.glb
 """
 import argparse
@@ -31,6 +31,7 @@ def main(argv=None):
     e.add_argument("--config", type=Path, required=True)
     e.add_argument("-o", "--output", type=Path, required=True)
     e.add_argument("--format", choices=["png", "webp", "ktx2"], default="png")
+    e.add_argument("--half", action="store_true", help="also write <output>_half.glb at half resolution for phones")
     i = sub.add_parser("inspect", help="check a GLB against the spec and summarise it")
     i.add_argument("file", type=Path)
     a = p.parse_args(argv)
@@ -49,8 +50,11 @@ def main(argv=None):
                 for i_ in range(n):
                     b.add_view(i_, j, pz["color"][j, i_], pz["alpha"][j, i_], pz["normal"][j, i_],
                                pz["distance"][j, i_], premultiplied=premul)
-            a.output.write_bytes(b.glb(a.format, name))
-            out = {"output": str(a.output), "bytes": a.output.stat().st_size} | inspect(a.output.read_bytes())
+            files = {a.output.with_name(a.output.stem + k + a.output.suffix): v for k, v in b.glbs(a.format, name, a.half).items()}
+            for path, data in files.items():
+                path.write_bytes(data)
+            out = {"output": str(a.output), "bytes": len(files[a.output])} | inspect(files[a.output])
+            out["files"] = {str(p): len(d) for p, d in files.items()}
         else:
             out = inspect(a.file.read_bytes())
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as err:

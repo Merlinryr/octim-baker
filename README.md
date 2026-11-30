@@ -58,6 +58,7 @@ Open *3D View > Sidebar (N) > Octim*, select your objects and set:
 | Samples | Cycles samples per view. | 16 |
 | Alpha cutoff | Coverage threshold for the outline. | 0.5 |
 | Images | PNG works everywhere. WebP is smaller but needs `EXT_texture_webp`. KTX2 is smallest and GPU-compressed (~2.7x less memory); needs the `ktx` tool (KTX-Software) to bake and the three.js adapter with a `KTX2Loader` to view. | PNG |
+| Half-res file for phones | Also writes `<output>_half.glb`: views at half resolution, a quarter of the memory and download (KTX2 gnome: 2.3 MB → 0.8 MB). Your app loads it on low-memory devices, e.g. when `navigator.deviceMemory <= 4`. Softer up close; meant for small or distant impostors. | off |
 
 Click **Bake Impostor** (Esc cancels). The panel shows the atlas size. Keep it at 4096² or less so all GPUs can load it (16 × 256 or 8 × 512). **Show strips** draws the silhouette strips of the nearest view in the viewport.
 

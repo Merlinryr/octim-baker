@@ -47,7 +47,8 @@ def snapshot():
 
 
 before = snapshot()
-data = bake([trunk, crown], grid=grid, cell=cell, samples=8)
+files = bake([trunk, crown], grid=grid, cell=cell, samples=8, half=True)
+data = files[""]
 after = snapshot()
 out.write_bytes(data)
 # the add-on path: register, select, run the operator (blocking execute; modal needs a window)
@@ -80,6 +81,7 @@ empty.select_set(False)
 errors["empty_poll"] = bpy.ops.octim.bake.poll()
 bpy.data.objects.remove(empty)
 octim_blender.unregister()
-report = inspect(data) | {"scene_unchanged": before == after, "operator": sorted(op), "operator_ok": op_report["ok"], "overlay": overlay, "errors": errors,
+half = inspect(files["_half"])
+report = inspect(data) | {"half_ok": half["ok"], "half_size": half["images"]["albedo"]["size"], "scene_unchanged": before == after, "operator": sorted(op), "operator_ok": op_report["ok"], "overlay": overlay, "errors": errors,
                           "diff": {k: (before[k], after[k]) for k in before if before[k] != after[k]}}
 print("OCTIM " + json.dumps(report), flush=True)

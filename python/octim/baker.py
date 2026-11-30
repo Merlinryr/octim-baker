@@ -2,7 +2,7 @@
 import numpy as np
 
 from . import glb, grid as grid_mod
-from .pixels import EDGE_ALPHA, smooth_fill, strips_and_silhouette, to_srgb, unpremultiply
+from .pixels import EDGE_ALPHA, half_res, smooth_fill, strips_and_silhouette, to_srgb, unpremultiply
 
 
 class Baker:
@@ -72,10 +72,18 @@ class Baker:
         self.words[k] = (left, right)
         self.added[k] = True
 
-    def glb(self, image_format="png", name="impostor", max_page=glb.MAX_PAGE):
+    def glb(self, image_format="png", name="impostor", max_page=glb.MAX_PAGE, half=False):
+        """GLB bytes. half: views at half resolution (a quarter of the memory) for low-memory devices."""
         missing = int((~self.added).sum())
         if missing:
             raise RuntimeError(f"{missing} of {self.added.size} views were never added")
-        return glb.write(self.albedo, self.normal_depth, self.words, self.silhouette,
+        if half and self.cell % 16:
+            raise ValueError(f"a half-resolution file needs a cell size that is a multiple of 16, got {self.cell}")
+        albedo, normal_depth = half_res(self.albedo, self.normal_depth) if half else (self.albedo, self.normal_depth)
+        return glb.write(albedo, normal_depth, self.words, self.silhouette,
                          grid=self.grid, layout=self.layout, radius=self.radius, center=self.center,
                          alpha_cutoff=self.alpha_cutoff, image_format=image_format, name=name, max_page=max_page)
+
+    def glbs(self, image_format="png", name="impostor", half=False):
+        """{file-name suffix: GLB bytes}: "" is the full file, "_half" (if half) the one for low-memory devices."""
+        return {"": self.glb(image_format, name)} | ({"_half": self.glb(image_format, name, half=True)} if half else {})

@@ -30,6 +30,7 @@ def test_headless_bake(tmp_path):
     out = tmp_path / "tree.glb"
     report = run(HERE / "bake_scene.py", out, 4, 64)
     assert report["ok"], report
+    assert report["half_ok"] and list(report["half_size"]) == [128, 128], report  # 4 x 64 px -> 4 x 32
     assert report["scene_unchanged"], report["diff"]
     assert report["operator"] == ["FINISHED"] and report["operator_ok"], report
     assert 0.05 < report["strip_area"]["mean"] < 0.9

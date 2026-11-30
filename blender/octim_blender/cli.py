@@ -3,7 +3,7 @@
   blender -b scene.blend --python-exit-code 1 --python cli.py -- bake.json
 
 bake.json: {"output": "tree.glb", "objects": ["Tree"], "grid": 8, "cell": 256, "layout": "hemi",
-            "samples": 16, "alpha_cutoff": 0.5, "image_format": "png"}
+            "samples": 16, "alpha_cutoff": 0.5, "image_format": "png", "half": false}
 Only "output" is required. Without "objects", every visible object with geometry is baked.
 Paths are relative to the current directory.
 """
@@ -33,9 +33,11 @@ def main():
         if missing:
             raise ValueError(f"objects not in scene {scene.name!r}: {missing}")
         objects = [scene.objects[n] for n in names]
-    data = bake(objects, name=cfg.pop("name", output.stem), **cfg)
+    files = bake(objects, name=cfg.pop("name", output.stem), **cfg)
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_bytes(data)
+    for suffix, data in files.items():
+        output.with_name(output.stem + suffix + output.suffix).write_bytes(data)
+    data = files[""]
     print("OCTIM " + json.dumps({"output": str(output), "bytes": len(data)} | inspect(data)), flush=True)
 
 

@@ -71,8 +71,9 @@ def metallic_inputs(objects):
 
 
 def bake_steps(objects, *, grid=8, cell=256, layout="hemi", samples=16, alpha_cutoff=0.5,
-               image_format="png", name="impostor"):
-    """Generator: yields progress in [0, 1) after each view, returns the GLB bytes (StopIteration.value).
+               image_format="png", name="impostor", half=False):
+    """Generator: yields progress in [0, 1) after each view, returns Baker.glbs (StopIteration.value):
+    {file-name suffix: GLB bytes}, "_half" only with half.
     Closing it early (cancel) still cleans up."""
     objects = [o for o in objects if o.type in {"MESH", "CURVE", "SURFACE", "META", "FONT", "CURVES"}]
     if not objects:
@@ -124,7 +125,7 @@ def bake_steps(objects, *, grid=8, cell=256, layout="hemi", samples=16, alpha_cu
             normal = np.dstack([p["Normal.X"], p["Normal.Z"], -p["Normal.Y"]])  # Blender world -> glTF
             baker.add_view(v["i"], v["j"], color, p["Combined.A"], normal, p["Depth.Z"], premultiplied=True)
             yield (k + 1) / (len(views) + 1)
-        return baker.glb(image_format, name)
+        return baker.glbs(image_format, name, half)
     finally:
         for inp, value in metal:
             inp.default_value = value
@@ -139,7 +140,7 @@ def bake_steps(objects, *, grid=8, cell=256, layout="hemi", samples=16, alpha_cu
 
 
 def bake(objects, **kw):
-    """Blocking bake; returns GLB bytes."""
+    """Blocking bake; returns {file-name suffix: GLB bytes} like bake_steps."""
     steps = bake_steps(objects, **kw)
     try:
         while True:
