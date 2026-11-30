@@ -2,8 +2,9 @@
 import os
 
 import bpy
-from bpy.props import EnumProperty, FloatProperty, IntProperty, PointerProperty, StringProperty
+from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty, StringProperty
 
+from . import preview
 from .bake import bake_steps
 
 
@@ -21,7 +22,9 @@ class OctimSettings(bpy.types.PropertyGroup):
     alpha_cutoff: FloatProperty(name="Alpha cutoff", default=0.5, min=0.31, max=1.0)
     image_format: EnumProperty(name="Images", default="png", items=[
         ("png", "PNG", "Core glTF, works everywhere"),
-        ("webp", "WebP", "Smaller, needs EXT_texture_webp and Pillow")])
+        ("webp", "WebP", "Smaller, needs EXT_texture_webp support in the viewer")])
+    show_strips: BoolProperty(name="Show strips", default=False, update=preview.redraw,
+                              description="Overlay the strips of the baked view nearest to you, read from Output")
 
     def options(self):
         return dict(grid=self.grid, cell=int(self.cell), layout=self.layout, samples=self.samples,
@@ -104,6 +107,7 @@ class OCTIM_OT_bake(bpy.types.Operator):
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         with open(path, "wb") as fh:
             fh.write(data)
+        preview.redraw()
         self.report({"INFO"}, f"Impostor written: {path} ({len(data) // 1024} KB)")
         return {"FINISHED"}
 
@@ -119,6 +123,7 @@ class OCTIM_PT_panel(bpy.types.Panel):
         n, px = s.grid, int(s.cell)
         col.label(text=f"Atlas {n * px} x {n * px} px, {n * n} views", icon="INFO")
         col.operator(OCTIM_OT_bake.bl_idname, icon="RENDER_STILL")
+        col.prop(s, "show_strips", icon="MOD_EXPLODE")
 
 
 classes = (OctimSettings, OCTIM_OT_bake, OCTIM_PT_panel)
@@ -128,9 +133,11 @@ def register():
     for c in classes:
         bpy.utils.register_class(c)
     bpy.types.Scene.octim = PointerProperty(type=OctimSettings)
+    preview.register()
 
 
 def unregister():
+    preview.unregister()
     del bpy.types.Scene.octim
     for c in reversed(classes):
         bpy.utils.unregister_class(c)

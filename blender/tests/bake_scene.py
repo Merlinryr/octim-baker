@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 import bpy
+import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from octim_blender.bake import bake  # noqa: E402
@@ -54,11 +55,18 @@ import octim_blender  # noqa: E402
 octim_blender.register()
 s = bpy.context.scene.octim
 s.grid, s.cell, s.samples, s.output = 2, "64", 4, str(out.with_name("operator.glb"))
+s.image_format = "webp"  # Blender has no Pillow: exercises the OpenImageIO encoder
 for o in bpy.context.scene.objects:
     o.select_set(o in (trunk, crown))
 op = bpy.ops.octim.bake()
 op_report = inspect(out.with_name("operator.glb").read_bytes()) if "FINISHED" in op else {"ok": False}
+# overlay geometry: the view straight above, strips inside the card
+from octim_blender.preview import load, strip_quads  # noqa: E402
+imp = load(s.output)
+cell, quads, card = strip_quads(imp, np.array([0.0, 1.0, 0.0]))
+reach = max(np.linalg.norm(np.array(c) - imp["center"]) for q in quads for c in q)
+overlay = {"cell": cell, "quads": len(quads), "inside": bool(reach <= imp["radius"] * 2 ** 0.5 + 1e-6)}
 octim_blender.unregister()
-report = inspect(data) | {"scene_unchanged": before == after, "operator": sorted(op), "operator_ok": op_report["ok"],
+report = inspect(data) | {"scene_unchanged": before == after, "operator": sorted(op), "operator_ok": op_report["ok"], "overlay": overlay,
                           "diff": {k: (before[k], after[k]) for k in before if before[k] != after[k]}}
 print("OCTIM " + json.dumps(report), flush=True)

@@ -12,7 +12,7 @@ Then in Blender: Edit > Preferences > Get Extensions > Install from Disk > `dist
 
 ## Use
 
-- **UI:** 3D View > Sidebar (N) > Octim. Select objects, set options, click **Bake Impostor**. Esc cancels.
+- **UI:** 3D View > Sidebar (N) > Octim. Select objects, set options, click **Bake Impostor**. Esc cancels. **Show strips** overlays the strips of the baked view nearest to you, read from the Output file.
 - **Headless (agents, CI):**
 
   ```
