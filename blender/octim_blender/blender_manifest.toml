@@ -2,7 +2,7 @@ schema_version = "1.0.0"
 
 id = "octim"
 version = "0.1.0"
-name = "Octim Impostor Baker"
+name = "Octim Baker"
 tagline = "Bake octahedral impostors into a single glTF file"
 maintainer = "merlino"
 type = "add-on"
