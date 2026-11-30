@@ -1,0 +1,37 @@
+# M07: Texture compression
+
+**State:** In progress
+**Goal:** Smaller impostor files and GPU-compressed atlases that load on every device, without an 8K atlas.
+
+## Relations
+- Depends on: [M01](M01_FORMAT_SPEC.md), [M02](M02_PYTHON_CORE.md), [M05](M05_ENGINE_ADAPTERS.md)
+- Enables: none
+
+## Requirements
+- [x] R1: Empty texels use a smooth (push-pull) fill (spec §4.4).
+- [x] R2: Optional separate `depth` atlas (spec v2); writers use it with KTX2, PNG/WebP files stay v1.
+- [x] R3: Python core writes KTX2 (`KHR_texture_basisu`, UASTC + zstd; depth without RDO); `inspect` validates it.
+- [x] R4: three.js adapter loads KTX2 atlases and the `depth` atlas; M04 renderers reject them with a clear error.
+- [ ] R5: Atlas split into pages ≤ 2048², uploaded into one texture array at load time.
+- [ ] R6: KTX2 files carry mips; low-memory devices load from mip level 1.
+
+## Verification (built right)
+- [x] V1: Gnome KTX2 vs PNG, three.js WebGPU + WebGL2, parallax on, 5 angles: < 1 % pixel diff. 0.14–0.35 % of object pixels differ by > 16/255, mean 1.6–2.4/255, same on both backends.
+- [ ] V2: GPU memory of the atlases ≤ 1/3 of RGBA8 (formats read back from the loaded textures). Now 3/8: all three land as BC7; three's KTX2Loader has no BC4/EAC-R11 target for depth.
+- [ ] V3: File size of the gnome ≤ 50 % of the 4181 kB baseline with V1 holding. Now 2327 kB (56 %, no mips).
+- [ ] V4: A grid × cell bake above 4096 loads with no texture larger than 2048².
+- [ ] V5: Loads on a device limited to 4096² textures.
+
+## Validation (built the right thing)
+- [ ] VA1: User ships a forest of impostors on desktop and mobile; signal: no visible loss, loads on their target phones.
+
+## Log
+- 2026-11-30: Created. Spike on the gnome (2048², grid 16, 18 % texels visible), errors from `ktx extract --transcode rgba8`:
+  - Packed normal+depth in UASTC: depth p99 11/255 (8.6 % R). Depth alone: p99 1/255. Normals alone: 3.2° mean, same as packed.
+  - ETC1S: albedo 28.6 dB, normals 10.5° mean. Rejected.
+  - Split, smooth fill, UASTC RDO 1 + zstd, with mips: 3981 kB (−5 %). Half-res normals: 2850 kB (−32 %), 8.4° mean. Half-res depth: p99 11/255, rejected.
+  - Encode time ~9 s per 2048² texture.
+- 2026-11-30: R1 done (`smooth_fill`): tree PNG −19 %, gnome WebP −14 %.
+- 2026-11-30: R2–R4. Spec v2 adds `depth` (§4.6); PNG/WebP stay v1. `glb.write(..., image_format="ktx2")` runs `ktx create` (UASTC q2 + zstd 18; RDO 1 on albedo/normal), 3 encodes in parallel, no mips (the shaders read level 0). three.js: KTX2 through `parser.getDependency("texture")` + `setKTX2Loader`. M04 renderers and `decodeImages` reject KTX2/v2. Blender: `KTX2` image option. Gnome re-encoded from its atlases (`web/demo/local/gnome_{png,webp,ktx2}.glb`): 5177 / 3680 / 2327 kB, KTX2 encode 4.9 s.
+- 2026-11-30: Against the committed sample (nearest fill, 4181 kB), three/WebGPU, 5 angles, % object pixels > 16/255: smooth-fill PNG 0.29–1.50 %, KTX2 0.37–1.75 %. Above 1 % only on the steep views (pitch 0.6 and 1.2): a thin sliver on the hat tip's outline, where parallax now reads averaged fill depth. Not judged visible.
+- 2026-11-30: Open conflict: R6 mips cost +71 % on the KTX2 gnome (3981 vs 2327 kB), which undoes most of V3. Decide before R6 (e.g. mips only on the paged/array path, or a separate low-res file).

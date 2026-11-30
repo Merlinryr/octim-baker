@@ -17,3 +17,4 @@ Status: `Planned` · `In progress` · `Done` · `Dropped`. Each milestone has a 
 | M04 | Web decoder and reference renderer | In progress | [M04_WEB_RUNTIME.md](milestones/M04_WEB_RUNTIME.md) |
 | M05 | three.js and Babylon adapters | In progress | [M05_ENGINE_ADAPTERS.md](milestones/M05_ENGINE_ADAPTERS.md) |
 | M06 | Cinema 4D plugin | Planned | [M06_C4D_PLUGIN.md](milestones/M06_C4D_PLUGIN.md) |
+| M07 | Texture compression | In progress | [M07_TEXTURE_COMPRESSION.md](milestones/M07_TEXTURE_COMPRESSION.md) |

@@ -30,16 +30,24 @@ export class OctimLoaderPlugin {
   constructor(private parser: any, private options: ImpostorMaterialOptions = {}) {}
 
   loadMesh(meshIndex: number): Promise<THREE.Mesh> | null {
-    if (!this.parser.json.meshes[meshIndex].extensions?.[EXT]) return null; // sync null: let the loader handle it
+    const ext = this.parser.json.meshes[meshIndex].extensions?.[EXT];
+    if (!ext) return null; // sync null: let the loader handle it
     return this.parser.getDependency("buffer", 0).then(async (bin: ArrayBuffer) => {
       const impostor = decodeGltf(this.parser.json, bin);
-      return createImpostorMesh(impostor, await decodeImages(impostor), this.options);
+      if (impostor.albedo.type !== "image/ktx2") return createImpostorMesh(impostor, await decodeImages(impostor), this.options);
+      // KTX2: GLTFLoader's KHR_texture_basisu path transcodes (needs GLTFLoader.setKTX2Loader); colour space comes from the file
+      const keys = ["albedo", "normalDepth", "depth"] as const;
+      const [albedo, normalDepth, depth] = await Promise.all(keys.map((k) => this.parser.getDependency("texture", ext[k].index)));
+      return createImpostorMesh(impostor, { albedo, normalDepth, depth }, this.options);
     });
   }
 }
 
+/** Atlases as decoded bitmaps (decodeImages) or ready three.js textures (e.g. transcoded KTX2). */
+export type ImpostorTextures = { [K in keyof ImpostorImages]: ImpostorImages[K] | THREE.Texture };
+
 /** Mesh drawing instances of one impostor. Local origin = capture center. Default: one instance at the origin. */
-export function createImpostorMesh(impostor: Impostor, images: ImpostorImages, options: ImpostorMaterialOptions = {}) {
+export function createImpostorMesh(impostor: Impostor, images: ImpostorTextures, options: ImpostorMaterialOptions = {}) {
   const geometry = new THREE.InstancedBufferGeometry();
   const r = impostor.radius;
   geometry.setAttribute("strip", new THREE.BufferAttribute(cardVertices, 2));
@@ -52,6 +60,7 @@ export function createImpostorMesh(impostor: Impostor, images: ImpostorImages, o
   const mesh = new THREE.Mesh(geometry, createImpostorMaterial(impostor, images, options));
   mesh.frustumCulled = false; // the card moves in the vertex shader; instances can be anywhere
   mesh.userData.octim = impostor;
+  mesh.userData.octimTextures = images; // reuse to rebuild the material with other options
   setInstances(mesh, new Float32Array([0, 0, 0, 1]));
   return mesh;
 }
@@ -63,7 +72,7 @@ export function setInstances(mesh: THREE.Mesh, data: Float32Array) {
   geometry.instanceCount = data.length / 4;
 }
 
-export function createImpostorMaterial(impostor: Impostor, images: ImpostorImages, options: ImpostorMaterialOptions = {}) {
+export function createImpostorMaterial(impostor: Impostor, images: ImpostorTextures, options: ImpostorMaterialOptions = {}) {
   const { blend = true, strips = true, parallax = true } = options;
   const n = impostor.grid, n1 = n - 1, hemi = impostor.layout === "hemi";
   const R = uniform(impostor.radius), cutoff = uniform(impostor.alphaCutoff), lightDir = uniform(new THREE.Vector3(0.4, 1, 0.3));
@@ -74,13 +83,16 @@ export function createImpostorMaterial(impostor: Impostor, images: ImpostorImage
     for (let row = 0; row < 8; row++) table.set([...(stripRow(impostor, k, row) ?? [1, 0]), impostor.silhouette[k], 0], (row * n * n + k) * 4);
   const tableTex = new THREE.DataTexture(table, n * n, 8, THREE.RGBAFormat, THREE.FloatType);
   Object.assign(tableTex, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, generateMipmaps: false, needsUpdate: true });
-  const atlas = (image: ImageBitmap, colorSpace: string) => { // spec §4.5: no premultiplication, top row first
+  const atlas = (image: ImageBitmap | THREE.Texture, colorSpace: string) => { // spec §4.5: no premultiplication, top row first
+    if (image instanceof THREE.Texture) return image; // already set up by its loader (KTX2: colour space from the file)
     const t = new THREE.Texture(image);
     Object.assign(t, { flipY: false, premultiplyAlpha: false, generateMipmaps: false, colorSpace, needsUpdate: true,
       minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
     return t;
   };
   const albedoTex = atlas(images.albedo, THREE.SRGBColorSpace), ndTex = atlas(images.normalDepth, THREE.NoColorSpace);
+  const depthTex = images.depth && atlas(images.depth, THREE.NoColorSpace); // v2: depth in R of its own atlas (spec §4.6)
+  const depthAt = (uv: N): N => (depthTex ? texture(depthTex, uv).level(float(0)).r : texture(ndTex, uv).level(float(0)).a);
 
   const sgn = (x: N) => select(x.greaterThanEqual(0), float(1), float(-1));
   const fold = (p: N) => vec2(float(1).sub(abs(p.y)).mul(sgn(p.x)), float(1).sub(abs(p.x)).mul(sgn(p.y)));
@@ -185,7 +197,7 @@ export function createImpostorMaterial(impostor: Impostor, images: ImpostorImage
     const pk = vPf.sub(dv.mul(dot(vPf, f).div(df)));
     const q = vec2(dot(pk, r), dot(pk, up)).div(R.mul(2)).add(0.5).toVar();
     if (parallax) {
-      const depth = texture(ndTex, atlasUV(cell, q)).level(float(0)).a;
+      const depth = depthAt(atlasUV(cell, q));
       q.assign(q.add(vec2(dot(dv, r), dot(dv, up)).div(df).mul(float(0.5).sub(depth))));
     }
     const inside = step(0, q.x).mul(step(0, q.y)).mul(step(q.x, 1)).mul(step(q.y, 1));

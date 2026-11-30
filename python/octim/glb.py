@@ -1,10 +1,13 @@
-"""GLB read/write for OCTIM_octahedral_impostor v1 (spec §2, §4.5, §5-§7)."""
+"""GLB read/write for OCTIM_octahedral_impostor v1/v2 (spec §2, §4.5, §5-§7)."""
 import io
 import json
 import os
+import shutil
 import struct
+import subprocess
 import tempfile
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
@@ -12,7 +15,13 @@ from .grid import dir_to_grid
 from .pixels import ROWS
 
 EXT = "OCTIM_octahedral_impostor"
-VERSION = 1
+VERSION = 2  # highest version written; files without a separate depth atlas stay 1
+# ktx create args per atlas: UASTC + zstd. Depth skips RDO: it drives the parallax step (RDO: p99 error 1 -> 4 / 255).
+KTX2 = {
+    "albedo": ["--format", "R8G8B8A8_SRGB", "--assign-tf", "srgb", "--uastc-rdo", "--uastc-rdo-l", "1"],
+    "normal": ["--format", "R8G8B8_UNORM", "--assign-tf", "linear", "--uastc-rdo", "--uastc-rdo-l", "1"],
+    "depth": ["--format", "R8_UNORM", "--assign-tf", "linear"],
+}
 
 
 def strip_card(radius, grid, layout):
@@ -74,12 +83,35 @@ def webp(rgba):
             return fh.read()
 
 
+def ktx2(rgba, kind):
+    """UASTC KTX2 through the `ktx` tool (KTX-Software >= 4.3). kind: a KTX2 key; channels the format lacks are dropped."""
+    exe = shutil.which("ktx")
+    if not exe:
+        raise RuntimeError("image_format 'ktx2' needs the `ktx` tool (KTX-Software 4.3+) on PATH; use 'png' or 'webp'")
+    with tempfile.TemporaryDirectory() as d:
+        src, dst = os.path.join(d, "in.png"), os.path.join(d, "out.ktx2")
+        with open(src, "wb") as fh:
+            fh.write(png(rgba))
+        r = subprocess.run([exe, "create", *KTX2[kind], "--encode", "uastc", "--uastc-quality", "2", "--zstd", "18", src, dst],
+                           capture_output=True, text=True)
+        if r.returncode:
+            raise RuntimeError(f"ktx create ({kind}) failed: {r.stderr.strip()}")
+        with open(dst, "rb") as fh:
+            return fh.read()
+
+
 def write(albedo, normal_depth, words, silhouette, *, grid, layout, radius, center,
           alpha_cutoff=0.5, image_format="png", name="impostor"):
     """albedo, normal_depth: uint8 (W, W, 4) atlases. words: (N*N, 2) uint32 [L, R]. Returns GLB bytes."""
-    if image_format not in ("png", "webp"):
-        raise ValueError(f"image_format must be 'png' or 'webp', got {image_format!r}")
-    encode, mime = (png, "image/png") if image_format == "png" else (webp, "image/webp")
+    if image_format not in ("png", "webp", "ktx2"):
+        raise ValueError(f"image_format must be 'png', 'webp' or 'ktx2', got {image_format!r}")
+    if image_format == "ktx2":  # v2: depth in its own atlas; block compression would mix its error with the normals'
+        depth = np.repeat(np.asarray(normal_depth)[..., 3:], 4, -1)
+        with ThreadPoolExecutor(3) as ex:
+            images = list(ex.map(ktx2, (albedo, normal_depth, depth), ("albedo", "normal", "depth")))
+    else:
+        images = [(png if image_format == "png" else webp)(a) for a in (albedo, normal_depth)]
+    mime = {"png": "image/png", "webp": "image/webp", "ktx2": "image/ktx2"}[image_format]
     pos, uv0, strip, idx = strip_card(radius, grid, layout)
     blobs = [  # (bytes, bufferView target, accessor fields or None)
         (pos.tobytes(), 34962, dict(componentType=5126, type="VEC3", count=len(pos),
@@ -90,8 +122,7 @@ def write(albedo, normal_depth, words, silhouette, *, grid, layout, radius, cent
         # [L, R] uint32 little-endian == UNSIGNED_SHORT VEC4 (spec §5)
         (np.asarray(words, "<u4").tobytes(), None, dict(componentType=5123, type="VEC4", count=grid * grid)),
         (np.asarray(silhouette, "<f4").tobytes(), None, dict(componentType=5126, type="SCALAR", count=grid * grid)),
-        (encode(albedo), None, None),
-        (encode(normal_depth), None, None),
+        *((img, None, None) for img in images),
     ]
     bin_, views, accessors = b"", [], []
     for data, target, acc in blobs:
@@ -102,12 +133,15 @@ def write(albedo, normal_depth, words, silhouette, *, grid, layout, radius, cent
         if acc:
             accessors.append(dict(bufferView=len(views) - 1, **acc))
         bin_ += data + b"\0" * (-len(data) % 4)  # keeps every bufferView 4-byte aligned (spec §5)
+    ids = range(len(images))
     if image_format == "png":
-        textures = [{"sampler": 0, "source": 0}, {"sampler": 0, "source": 1}]
+        textures = [{"sampler": 0, "source": k} for k in ids]
         used, required = [EXT], []
     else:
-        textures = [{"sampler": 0, "extensions": {"EXT_texture_webp": {"source": k}}} for k in (0, 1)]
-        used, required = [EXT, "EXT_texture_webp"], ["EXT_texture_webp"]
+        tex_ext = "EXT_texture_webp" if image_format == "webp" else "KHR_texture_basisu"
+        textures = [{"sampler": 0, "extensions": {tex_ext: {"source": k}}} for k in ids]
+        used, required = [EXT, tex_ext], [tex_ext]
+    maps = {"albedo": {"index": 0}, "normalDepth": {"index": 1}} | ({"depth": {"index": 2}} if len(images) > 2 else {})
     gltf = {
         "asset": {"version": "2.0", "generator": "octim"},
         "extensionsUsed": used,
@@ -118,9 +152,9 @@ def write(albedo, normal_depth, words, silhouette, *, grid, layout, radius, cent
             "name": name,
             "primitives": [{"attributes": {"POSITION": 0, "TEXCOORD_0": 1, "_STRIP": 2}, "indices": 3, "material": 0}],
             "extensions": {EXT: {
-                "version": VERSION, "layout": layout, "grid": grid, "radius": float(radius),
+                "version": 2 if "depth" in maps else 1, "layout": layout, "grid": grid, "radius": float(radius),
                 "center": [float(c) for c in center], "alphaCutoff": alpha_cutoff,
-                "albedo": {"index": 0}, "normalDepth": {"index": 1}, "strips": 4, "silhouette": 5,
+                **maps, "strips": 4, "silhouette": 5,
             }},
         }],
         "materials": [{
@@ -128,9 +162,10 @@ def write(albedo, normal_depth, words, silhouette, *, grid, layout, radius, cent
             "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicFactor": 0.0, "roughnessFactor": 1.0},
             "alphaMode": "MASK", "alphaCutoff": alpha_cutoff, "doubleSided": True,
         }],
-        "samplers": [{"magFilter": 9729, "minFilter": 9987, "wrapS": 33071, "wrapT": 33071}],
+        # KTX2 ships one level (the shaders read level 0); a mipmap minFilter would make it incomplete in other loaders
+        "samplers": [{"magFilter": 9729, "minFilter": 9729 if image_format == "ktx2" else 9987, "wrapS": 33071, "wrapT": 33071}],
         "textures": textures,
-        "images": [{"bufferView": 6, "mimeType": mime}, {"bufferView": 7, "mimeType": mime}],
+        "images": [{"bufferView": 6 + k, "mimeType": mime} for k in ids],
         "accessors": accessors,
         "bufferViews": views,
         "buffers": [{"byteLength": len(bin_)}],

@@ -6,6 +6,8 @@ import {
 } from "../src/index";
 import * as THREE from "three/webgpu";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { KTX2Loader } from "three/addons/loaders/KTX2Loader.js";
+import basisTranscoderUrl from "three/examples/jsm/libs/basis/basis_transcoder.js?url";
 import { OctimLoaderPlugin, createImpostorMaterial, setInstances } from "../src/three";
 
 type View = { api: string; canvas: HTMLCanvasElement; render(p: DrawParams): void; setInstances(d: Float32Array): void };
@@ -79,10 +81,11 @@ function webgl2View(canvas: HTMLCanvasElement, imp: Impostor, images: ImpostorIm
 }
 
 /** three.js adapter path: GLTFLoader + OctimLoaderPlugin on WebGPURenderer (forceWebGL for its WebGL2 backend). */
-async function threeView(canvas: HTMLCanvasElement, imp: Impostor, images: ImpostorImages, buffer: ArrayBuffer, forceWebGL: boolean): Promise<View> {
+async function threeView(canvas: HTMLCanvasElement, imp: Impostor, buffer: ArrayBuffer, forceWebGL: boolean): Promise<View> {
   const renderer = new THREE.WebGPURenderer({ canvas, forceWebGL, antialias: false });
   await renderer.init();
-  const gltf = await new GLTFLoader().register((parser) => new OctimLoaderPlugin(parser) as any).parseAsync(buffer, "");
+  const ktx2 = new KTX2Loader().setTranscoderPath(basisTranscoderUrl.replace(/[^/]*$/, "")).detectSupport(renderer);
+  const gltf = await new GLTFLoader().setKTX2Loader(ktx2).register((parser) => new OctimLoaderPlugin(parser) as any).parseAsync(buffer, "");
   const scene = new THREE.Scene();
   scene.background = new THREE.Color().setRGB(BG[0], BG[1], BG[2], THREE.SRGBColorSpace);
   scene.add(gltf.scene);
@@ -104,7 +107,7 @@ async function threeView(canvas: HTMLCanvasElement, imp: Impostor, images: Impos
       if (f !== flags) { // options are compiled into the material
         flags = f;
         (mesh.material as THREE.Material).dispose();
-        mesh.material = createImpostorMaterial(imp, images, { blend: !!(f & FLAG_BLEND), strips: !!(f & FLAG_STRIPS), parallax: !!(f & FLAG_PARALLAX) });
+        mesh.material = createImpostorMaterial(imp, mesh.userData.octimTextures, { blend: !!(f & FLAG_BLEND), strips: !!(f & FLAG_STRIPS), parallax: !!(f & FLAG_PARALLAX) });
       }
       const size = renderer.getSize(new THREE.Vector2());
       if (size.x !== canvas.width || size.y !== canvas.height) renderer.setSize(canvas.width, canvas.height, false);
@@ -119,7 +122,8 @@ async function threeView(canvas: HTMLCanvasElement, imp: Impostor, images: Impos
 
 async function load(buffer: ArrayBuffer) {
   const imp = decode(buffer);
-  const images = await decodeImages(imp);
+  const images = imp.albedo.type === "image/ktx2" ? null : await decodeImages(imp); // KTX2: only the three.js adapter transcodes
+  const need = () => images ?? (() => { throw new Error("KTX2 file: use ?api=three or three-webgl"); })();
   const apis = q.has("compare") ? (q.get("compare") || "webgpu,webgl2").split(",") : [q.get("api") ?? "webgpu"];
   $("views").replaceChildren();
   const views: View[] = [];
@@ -127,14 +131,14 @@ async function load(buffer: ArrayBuffer) {
     const canvas = document.createElement("canvas");
     $("views").append(canvas);
     try {
-      views.push(api.startsWith("three") ? await threeView(canvas, imp, images, buffer, api === "three-webgl")
-        : api === "webgl2" ? webgl2View(canvas, imp, images) : await webgpuView(canvas, imp, images));
+      views.push(api.startsWith("three") ? await threeView(canvas, imp, buffer, api === "three-webgl")
+        : api === "webgl2" ? webgl2View(canvas, imp, need()) : await webgpuView(canvas, imp, need()));
     } catch (e) {
       if (api !== "webgpu" || q.has("compare")) throw e;
       console.warn("WebGPU failed, falling back to WebGL2:", e);
       const fresh = document.createElement("canvas"); // a canvas keeps its first context type
       canvas.replaceWith(fresh);
-      views.push(webgl2View(fresh, imp, images));
+      views.push(webgl2View(fresh, imp, need()));
     }
   }
   return { imp, images, views };
@@ -166,9 +170,9 @@ function frame() {
     const proj = perspective(0.8, w / h, imp.radius * 0.05, imp.radius * 400, v.api === "WebGPU");
     v.render({ viewProj: mul(proj, lookAt(eye, [...t])), cameraPosition: eye, flags });
   }
-  const preview = $<HTMLInputElement>("preview").checked;
-  $("cell").hidden = !preview;
-  const cellInfo = preview ? drawCell(imp, state.images, eye.map((v, k) => v - t[k])) : "";
+  const preview = $<HTMLInputElement>("preview").checked && !!state.images;
+  $("cell").style.display = preview ? "" : "none"; // #cell sets display, which beats the hidden attribute
+  const cellInfo = preview ? drawCell(imp, state.images!, eye.map((v, k) => v - t[k])) : "";
   frames++;
   const now = performance.now();
   if (now - last > 500) { fps = (frames * 1000) / (now - last); frames = 0; last = now; }

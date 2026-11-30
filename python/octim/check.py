@@ -1,4 +1,4 @@
-"""Check a GLB against OCTIM_octahedral_impostor v1 and report its contents (reference decoder)."""
+"""Check a GLB against OCTIM_octahedral_impostor v1/v2 and report its contents (reference decoder)."""
 import struct
 
 import numpy as np
@@ -19,6 +19,8 @@ def image_size(blob, mime):
             return int.from_bytes(blob[24:27], "little") + 1, int.from_bytes(blob[27:30], "little") + 1
         if kind == b"VP8 ":
             return (int.from_bytes(blob[26:28], "little") & 0x3FFF, int.from_bytes(blob[28:30], "little") & 0x3FFF)
+    if mime == "image/ktx2" and blob[:12] == b"\xabKTX 20\xbb\r\n\x1a\n" and len(blob) >= 28:
+        return struct.unpack_from("<II", blob, 20)
     return None
 
 
@@ -39,6 +41,8 @@ def inspect(data):
         return {"ok": False, "errors": [f"extension misses {missing}"]}
     if ext["version"] > VERSION:
         return {"ok": False, "errors": [f"version {ext['version']} is newer than {VERSION}"]}
+    if (ext["version"] >= 2) != ("depth" in ext):
+        errors.append(f"version {ext['version']} {'needs' if ext['version'] >= 2 else 'cannot have'} a depth atlas")
     n, cutoff = ext["grid"], ext.get("alphaCutoff", 0.5)
     if ext["layout"] not in ("hemi", "full"):
         errors.append(f"layout {ext['layout']!r} is not 'hemi' or 'full'")
@@ -69,9 +73,9 @@ def inspect(data):
     strips_at = accessor(ext["strips"], 5123, "VEC4", 4)
     sil_at = accessor(ext["silhouette"], 5126, "SCALAR", 4)
     images = {}
-    for key in ("albedo", "normalDepth"):
+    for key in [k for k in ("albedo", "normalDepth", "depth") if k in ext]:
         tex = gltf["textures"][ext[key]["index"]]
-        src = tex.get("source", tex.get("extensions", {}).get("EXT_texture_webp", {}).get("source"))
+        src = tex.get("source", next((e["source"] for e in tex.get("extensions", {}).values() if "source" in e), None))
         img = gltf["images"][src]
         view = gltf["bufferViews"][img["bufferView"]]
         blob = bin_[view.get("byteOffset", 0):view.get("byteOffset", 0) + view["byteLength"]]
@@ -81,6 +85,8 @@ def inspect(data):
             errors.append(f"{key}: image size unreadable")
         elif size[0] != size[1] or size[0] % n or (size[0] // n) % 8:
             errors.append(f"{key}: {size} is not square with a cell size that is a multiple of 8")
+        if img.get("mimeType") == "image/ktx2" and "depth" not in ext:
+            errors.append(f"{key}: KTX2 atlases need version 2 (separate depth atlas)")
     report = {"ok": False, "errors": errors, "params": {k: ext[k] for k in ("version", "layout", "grid", "radius", "center")}
               | {"alphaCutoff": cutoff}, "images": images}
     if strips_at is not None:

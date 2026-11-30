@@ -1,8 +1,8 @@
 # OCTIM_octahedral_impostor
 
-**Version:** 1 · **Status:** Accepted · **Written against:** glTF 2.0
+**Version:** 2 · **Status:** Accepted · **Written against:** glTF 2.0
 
-A single `.glb` holds a complete octahedral impostor: two view atlases, a silhouette strip table and a strip-card mesh. Engines that know the extension draw a 3-view blended impostor. Other glTF viewers draw a flat card showing the front view.
+A single `.glb` holds a complete octahedral impostor: two view atlases (three in v2), a silhouette strip table and a strip-card mesh. Engines that know the extension draw a 3-view blended impostor. Other glTF viewers draw a flat card showing the front view.
 
 Background: [research note](../docs/research/2026-11-30_OCTAHEDRAL_IMPOSTORS.md). Schema: [schema/OCTIM_octahedral_impostor.schema.json](schema/OCTIM_octahedral_impostor.schema.json). Demo sample and test vectors: [samples/](samples/). [tools/make_sample.py](tools/make_sample.py) builds an analytic reference sample with self-checks.
 
@@ -22,14 +22,15 @@ The extension sits on a **mesh**: `meshes[m].extensions.OCTIM_octahedral_imposto
 
 | Property | Type | Required | Meaning |
 |---|---|---|---|
-| `version` | integer | yes | Format version. This document: `1`. |
+| `version` | integer | yes | `1`, or `2` when `depth` is present. |
 | `layout` | `"hemi"` \| `"full"` | yes | View mapping (§3). |
 | `grid` | integer ≥ 2 | yes | `N`, views per side. |
 | `radius` | number > 0 | yes | `R`, capture-sphere radius, in mesh units. |
 | `center` | number[3] | yes | `C`, capture-sphere center in the **source object's** space. Informative: the mesh is already centered on it (§7). |
 | `alphaCutoff` | number in [0, 1] | no, default 0.5 | Alpha-test threshold for the blended coverage. |
 | `albedo` | textureInfo | yes | Albedo + coverage atlas (§4.2). |
-| `normalDepth` | textureInfo | yes | Normal + depth atlas (§4.3). |
+| `normalDepth` | textureInfo | yes | Normal (+ depth in v1) atlas (§4.3). |
+| `depth` | textureInfo | v2 only, required | Depth atlas (§4.6). MUST be absent in v1. |
 | `strips` | accessor index | yes | Strip table (§5). |
 | `silhouette` | accessor index | yes | Silhouette radius per view (§6). |
 
@@ -103,7 +104,7 @@ up    = cross(f, right)
 ### 4.3 `normalDepth`
 
 - RGB: unit surface normal in object space (glTF axes), stored as `n * 0.5 + 0.5`. Linear.
-- A: depth along the view, linear:
+- A (v1 only; ignored in v2, see §4.6): depth along the view, linear:
 
   ```
   depth = 0.5 - dot(P - C, f) / (2R)       // clamped to [0, 1]
@@ -117,10 +118,17 @@ Texels with coverage 0 MUST NOT be left black. Writers MUST fill RGB of both atl
 
 ### 4.5 Images and sampling
 
-- Images MUST have an alpha channel: PNG (core). WebP (`EXT_texture_webp`) or KTX2 (`KHR_texture_basisu`) MAY be used with those extensions. JPEG MUST NOT be used.
+- `albedo` (and `normalDepth` in v1) MUST have an alpha channel. PNG (core). WebP (`EXT_texture_webp`) or KTX2 (`KHR_texture_basisu`) MAY be used with those extensions, listed in `extensionsRequired`. JPEG MUST NOT be used.
+- KTX2 MUST only be used in v2. Writers SHOULD use UASTC (ETC1S loses too much: albedo 28.6 dB, normals 10° mean on the reference gnome) and SHOULD NOT apply RDO to `depth`. KTX2 `albedo` uses an sRGB format, the others a UNORM one.
 - 8 bits per channel. Writers SHOULD keep RGB under zero alpha intact (e.g. lossless WebP with `exact`).
-- Decoders MUST decode both images **without alpha premultiplication**. `normalDepth` MUST also be decoded without colour-space conversion. Premultiplying scales the normals by depth and erases the filled texels of §4.4. In browsers: `createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' })`.
+- Decoders MUST decode the images **without alpha premultiplication**. `normalDepth` and `depth` MUST also be decoded without colour-space conversion. Premultiplying scales the normals by depth and erases the filled texels of §4.4. In browsers: `createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' })`.
 - Samplers SHOULD clamp to edge. Decoders MUST clamp lookups inside the cell, and SHOULD limit the mip level so one texel never spans more than one cell.
+
+### 4.6 `depth` (v2)
+
+- R: the depth of §4.3, same convention. Other channels are ignored. Linear.
+- Same size and cell layout as `albedo`. Decoders MUST read depth from here when `version` is 2.
+- Why: block compression (KTX2) shares precision between RGB and A, so depth packed in `normalDepth`.A comes back with ~11/255 error; alone it keeps ~1/255.
 
 ## 5. Strip table
 
@@ -171,10 +179,11 @@ right = (qR + 17) / 32       // 17/32 .. 1
 ## 8. Decoder checklist (informative)
 
 1. Parse the GLB and find the mesh with the extension. Check `version`.
-2. Decode both images without premultiplication (§4.5). Upload `albedo` as sRGB and `normalDepth` as linear data.
+2. Decode the images without premultiplication (§4.5). Upload `albedo` as sRGB, `normalDepth` and `depth` as linear data. In v2, read depth from `depth`.R.
 3. Read `strips` as `Uint32Array(N*N*2)` and `silhouette` as `Float32Array(N*N)`.
 4. Draw the `_STRIP` mesh with an impostor shader. Uniforms: `N`, `layout`, `R`, `alphaCutoff`, strips, silhouette.
 
 ## 9. Changes
 
 - v1 (2026-11-30): first version.
+- v2 (2026-11-30): `depth` atlas; KTX2 allowed only with it. v1 files stay valid; writers emit v1 when they pack depth.

@@ -14,6 +14,7 @@ export class WebGL2ImpostorRenderer {
   private count = 0;
 
   constructor(private gl: WebGL2RenderingContext, private impostor: Impostor, images: ImpostorImages) {
+    if (images.depth) throw new Error("v2 depth atlas not supported by the M04 renderer yet: use the three.js adapter");
     this.program = link(gl, glsl.vertex, glsl.fragment);
     for (const name of ["viewProj", "camPos", "radius", "grid", "layoutMode", "flags", "cutoff", "lightDir", "stripTex", "albedoTex", "ndTex"])
       this.loc[name] = gl.getUniformLocation(this.program, name);

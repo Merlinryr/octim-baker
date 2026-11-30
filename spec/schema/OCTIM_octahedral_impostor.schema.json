@@ -5,7 +5,7 @@
   "type": "object",
   "required": ["version", "layout", "grid", "radius", "center", "albedo", "normalDepth", "strips", "silhouette"],
   "properties": {
-    "version": { "type": "integer", "minimum": 1, "description": "Format version. Decoders reject versions they do not implement." },
+    "version": { "type": "integer", "minimum": 1, "description": "Format version: 1, or 2 when depth is present. Decoders reject versions they do not implement." },
     "layout": { "enum": ["hemi", "full"], "description": "View mapping: hemi-octahedral (upper hemisphere) or octahedral (full sphere)." },
     "grid": { "type": "integer", "minimum": 2, "description": "Views per side (N)." },
     "radius": { "type": "number", "exclusiveMinimum": 0, "description": "Capture-sphere radius (R) in mesh units." },
@@ -15,7 +15,8 @@
     },
     "alphaCutoff": { "type": "number", "minimum": 0, "maximum": 1, "default": 0.5 },
     "albedo": { "$ref": "#/$defs/textureInfo", "description": "RGB sRGB albedo, A straight coverage." },
-    "normalDepth": { "$ref": "#/$defs/textureInfo", "description": "RGB object-space normal (n*0.5+0.5), A depth. Linear." },
+    "normalDepth": { "$ref": "#/$defs/textureInfo", "description": "RGB object-space normal (n*0.5+0.5), A depth (v1 only). Linear." },
+    "depth": { "$ref": "#/$defs/textureInfo", "description": "v2 only, required there: R depth. Linear." },
     "strips": { "type": "integer", "minimum": 0, "description": "Accessor: UNSIGNED_SHORT VEC4, N*N elements, 8-row strip table." },
     "silhouette": { "type": "integer", "minimum": 0, "description": "Accessor: FLOAT SCALAR, N*N elements, silhouette radius in cell units." },
     "extensions": { "type": "object" },

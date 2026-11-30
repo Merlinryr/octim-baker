@@ -5,6 +5,7 @@ settings are never touched. Only Principled BSDF metallic values are changed dur
 have a black Diffuse Color pass) and they are restored afterwards.
 """
 import os
+import shutil
 import tempfile
 
 import bpy
@@ -76,6 +77,8 @@ def bake_steps(objects, *, grid=8, cell=256, layout="hemi", samples=16, alpha_cu
     objects = [o for o in objects if o.type in {"MESH", "CURVE", "SURFACE", "META", "FONT", "CURVES"}]
     if not objects:
         raise ValueError("select at least one object with geometry")
+    if image_format == "ktx2" and not shutil.which("ktx"):  # fail before the render, not after
+        raise ValueError("KTX2 needs the ktx tool (KTX-Software 4.3+) on PATH")
     center, radius = bounding_sphere(world_points(objects))
     baker = Baker(radius=radius, center=center, grid=grid, cell=cell, layout=layout, alpha_cutoff=alpha_cutoff)
     scene = bpy.data.scenes.new("octim_bake")

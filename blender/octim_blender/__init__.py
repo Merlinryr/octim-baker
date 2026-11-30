@@ -22,7 +22,8 @@ class OctimSettings(bpy.types.PropertyGroup):
     alpha_cutoff: FloatProperty(name="Alpha cutoff", default=0.5, min=0.31, max=1.0)
     image_format: EnumProperty(name="Images", default="png", items=[
         ("png", "PNG", "Core glTF, works everywhere"),
-        ("webp", "WebP", "Smaller, needs EXT_texture_webp support in the viewer")])
+        ("webp", "WebP", "Smaller, needs EXT_texture_webp support in the viewer"),
+        ("ktx2", "KTX2", "Smallest, GPU-compressed (~2.7x less memory); needs the ktx tool on PATH and a KTX2 transcoder in the viewer")])
     show_strips: BoolProperty(name="Show strips", default=False, update=preview.redraw,
                               description="Overlay the strips of the baked view nearest to you, read from Output")
 

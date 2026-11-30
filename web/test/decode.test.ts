@@ -44,6 +44,8 @@ describe("decode", () => {
     const at = Buffer.from(bytes).indexOf('"version":1'); // same length, patched in place
     bytes[at + 10] = "9".charCodeAt(0);
     expect(() => decode(bytes.buffer as ArrayBuffer)).toThrow(/newer/);
+    bytes[at + 10] = "2".charCodeAt(0); // v2 without its depth atlas
+    expect(() => decode(bytes.buffer as ArrayBuffer)).toThrow(/needs a depth atlas/);
   });
 });
 

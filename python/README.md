@@ -20,5 +20,5 @@ center, radius = bounding_sphere(vertices)          # glTF axes, y up
 b = Baker(radius=radius, center=center, grid=8, cell=256)
 for v in b.views():                                 # render each camera orthographically
     b.add_view(v["i"], v["j"], color, alpha, normal, distance)
-open("tree.glb", "wb").write(b.glb())               # or b.glb("webp")
+open("tree.glb", "wb").write(b.glb())               # or b.glb("webp"), b.glb("ktx2") (needs `ktx` on PATH)
 ```

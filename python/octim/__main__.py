@@ -2,7 +2,7 @@
 failures print {"ok": false, "errors": [...]} and exit 1 (bad arguments: usage text, exit 2).
 
   python -m octim views --radius R --center X Y Z [--grid 8] [--layout hemi]
-  python -m octim encode passes.npz --config bake.json -o out.glb [--format png|webp]
+  python -m octim encode passes.npz --config bake.json -o out.glb [--format png|webp|ktx2]
   python -m octim inspect file.glb
 """
 import argparse
@@ -30,7 +30,7 @@ def main(argv=None):
     e.add_argument("passes", type=Path)
     e.add_argument("--config", type=Path, required=True)
     e.add_argument("-o", "--output", type=Path, required=True)
-    e.add_argument("--format", choices=["png", "webp"], default="png")
+    e.add_argument("--format", choices=["png", "webp", "ktx2"], default="png")
     i = sub.add_parser("inspect", help="check a GLB against the spec and summarise it")
     i.add_argument("file", type=Path)
     a = p.parse_args(argv)

@@ -1,4 +1,5 @@
 import json
+import shutil
 import struct
 import zlib
 from pathlib import Path
@@ -145,6 +146,28 @@ def test_glb_round_trip_and_determinism():
     gltf, _ = read(data)
     ext = gltf["meshes"][0]["extensions"]["OCTIM_octahedral_impostor"]
     assert ext["grid"] == 2 and gltf["nodes"][0]["translation"] == [0.0, 1.0, 0.0]
+
+
+@pytest.mark.skipif(not shutil.which("ktx"), reason="needs the ktx tool (KTX-Software)")
+def test_ktx2_writes_v2_with_depth_atlas():
+    data = small_baker().glb("ktx2")
+    report = inspect(data)
+    assert report["ok"], report
+    gltf, _ = read(data)
+    ext = gltf["meshes"][0]["extensions"]["OCTIM_octahedral_impostor"]
+    assert ext["version"] == 2 and ext["depth"] == {"index": 2}
+    assert gltf["extensionsRequired"] == ["KHR_texture_basisu"]
+    assert {i["mimeType"] for i in gltf["images"]} == {"image/ktx2"}
+    assert all(tuple(v["size"]) == (16, 16) for v in report["images"].values())
+
+
+def test_v1_rejects_depth_atlas():
+    gltf, bin_ = read(small_baker().glb())
+    gltf["meshes"][0]["extensions"]["OCTIM_octahedral_impostor"]["depth"] = {"index": 1}
+    js = json.dumps(gltf).encode() + b" " * (-len(json.dumps(gltf)) % 4)
+    data = struct.pack("<III", 0x46546C67, 2, 28 + len(js) + len(bin_)) + struct.pack("<II", len(js), 0x4E4F534A) + js \
+        + struct.pack("<II", len(bin_), 0x004E4942) + bin_
+    assert not inspect(data)["ok"]
 
 
 def test_depth_and_fill_values():

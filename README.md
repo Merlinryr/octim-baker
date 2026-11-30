@@ -57,7 +57,7 @@ Open *3D View > Sidebar (N) > Octim*, select your objects and set:
 | Layout | `Hemisphere` if the camera never goes below the object, else `Full sphere`. | Hemisphere |
 | Samples | Cycles samples per view. | 16 |
 | Alpha cutoff | Coverage threshold for the outline. | 0.5 |
-| Images | PNG works everywhere. WebP is smaller but needs `EXT_texture_webp`. | PNG |
+| Images | PNG works everywhere. WebP is smaller but needs `EXT_texture_webp`. KTX2 is smallest and GPU-compressed (~2.7x less memory); needs the `ktx` tool (KTX-Software) to bake and the three.js adapter with a `KTX2Loader` to view. | PNG |
 
 Click **Bake Impostor** (Esc cancels). The panel shows the atlas size. Keep it at 4096² or less so all GPUs can load it (16 × 256 or 8 × 512). **Show strips** draws the silhouette strips of the nearest view in the viewport.
 
@@ -103,7 +103,7 @@ WebGL2, three.js details and the full API: [web/README.md](web/README.md). Bakin
 
 ## Status
 
-Early. The format spec is done. The Blender extension, Python core and web runtime work and are tested, but not finished: no mipmaps, no per-instance rotation, KTX2 not transcoded. See the [roadmap](docs/ROADMAP.md). The three.js adapter works (WebGPURenderer); a Babylon adapter and a Cinema 4D plugin are planned.
+Early. The format spec is done. The Blender extension, Python core and web runtime work and are tested, but not finished: no mipmaps, no per-instance rotation, KTX2 only through the three.js adapter. See the [roadmap](docs/ROADMAP.md). The three.js adapter works (WebGPURenderer); a Babylon adapter and a Cinema 4D plugin are planned.
 
 ## Resources
 

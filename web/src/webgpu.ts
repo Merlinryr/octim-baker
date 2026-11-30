@@ -39,6 +39,7 @@ export class WebGPUImpostorRenderer {
 
   static async create(device: GPUDevice, colorFormat: GPUTextureFormat, impostor: Impostor, images: ImpostorImages,
                       depthFormat: GPUTextureFormat = "depth24plus"): Promise<WebGPUImpostorRenderer> {
+    if (images.depth) throw new Error("v2 depth atlas not supported by the M04 renderer yet: use the three.js adapter");
     const module = device.createShaderModule({ code: wgsl });
     const info = await module.getCompilationInfo();
     const errors = info.messages.filter((m) => m.type === "error");
