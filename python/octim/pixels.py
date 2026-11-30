@@ -1,4 +1,4 @@
-"""Per-cell pixel work: un-premultiply, nearest fill (spec §4.4), sRGB, strips (§5), silhouette (§6).
+"""Per-cell pixel work: un-premultiply, smooth fill (spec §4.4), sRGB, strips (§5), silhouette (§6).
 Images are row-major, top row first."""
 import numpy as np
 
@@ -11,35 +11,27 @@ def unpremultiply(color, alpha):
     return np.where(a > 1e-6, color / np.maximum(a, 1e-6), 0.0)
 
 
-def nearest_fill(cells, known):
-    """Copy into each unknown texel the value of its nearest known texel in the same cell.
-    cells: (k, S, S, C), known: (k, S, S). Jump flooding, log2(S) passes; cells without any
-    known texel are returned unchanged."""
+def smooth_fill(cells, known):
+    """Fill each unknown texel from the known texels of its cell, coarse to fine (push-pull):
+    coverage-weighted 2x2 averages down to 1x1, then each level's holes take the coarser value.
+    Smooth fills compress far better than nearest-texel copies (lossless and KTX2 alike).
+    cells: (k, S, S, C), known: (k, S, S). Known texels and cells with no known texel are unchanged."""
     k, s = known.shape[:2]
-    big = np.int64(1 << 20)  # "no seed"; int64 so squared distances do not overflow
-    yy, xx = np.mgrid[0:s, 0:s].astype(np.int64)
-    sy = np.where(known, yy, big)
-    sx = np.where(known, xx, big)
-    step = s // 2
-    while step >= 1:
-        for dy in (-step, 0, step):
-            for dx in (-step, 0, step):
-                if dy == dx == 0:
-                    continue
-                cy, cx = np.full_like(sy, big), np.full_like(sx, big)
-                ys, yd = (slice(dy, None), slice(0, s - dy)) if dy > 0 else (slice(0, s + dy), slice(-dy, None))
-                xs, xd = (slice(dx, None), slice(0, s - dx)) if dx > 0 else (slice(0, s + dx), slice(-dx, None))
-                cy[:, yd, xd] = sy[:, ys, xs]
-                cx[:, yd, xd] = sx[:, ys, xs]
-                better = (cy - yy) ** 2 + (cx - xx) ** 2 < (sy - yy) ** 2 + (sx - xx) ** 2
-                sy, sx = np.where(better, cy, sy), np.where(better, cx, sx)
-        step //= 2
-    found = sy < big
-    ci = np.broadcast_to(np.arange(k)[:, None, None], sy.shape)
-    out = cells.copy()
-    fill = found & ~known
-    out[fill] = cells[ci[fill], sy[fill], sx[fill]]
-    return out
+    p = 1 << (s - 1).bit_length()  # pad to a power of two with weight 0 (cells are multiples of 8, not of 2^n)
+    w = np.zeros((k, p, p, 1))
+    w[:, :s, :s, 0] = known
+    x = np.zeros((k, p, p, cells.shape[-1]))
+    x[:, :s, :s] = cells
+    levels = [(x * w, w)]
+    while levels[-1][1].shape[1] > 1:
+        a, b = levels[-1]
+        n = a.shape[1] // 2
+        levels.append((a.reshape(k, n, 2, n, 2, -1).sum((2, 4)), b.reshape(k, n, 2, n, 2, 1).sum((2, 4))))
+    fill = levels[-1][0] / np.maximum(levels[-1][1], 1e-12)
+    for a, b in reversed(levels[:-1]):
+        fill = np.where(b > 0, a / np.maximum(b, 1e-12), fill.repeat(2, 1).repeat(2, 2))
+    keep = known | ~known.any((1, 2))[:, None, None]
+    return np.where(keep[..., None], cells, fill[:, :s, :s]).astype(cells.dtype)
 
 
 def to_srgb(c):

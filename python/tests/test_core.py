@@ -10,7 +10,7 @@ from octim import Baker, bounding_sphere, inspect
 from octim.__main__ import main
 from octim.glb import png, read
 from octim.grid import cell_to_dir, dir_to_grid, frame_basis
-from octim.pixels import decode_strips, nearest_fill, strips_and_silhouette, unpremultiply
+from octim.pixels import decode_strips, smooth_fill, strips_and_silhouette, unpremultiply
 
 SPEC = Path(__file__).resolve().parents[2] / "spec"
 
@@ -96,16 +96,16 @@ def test_silhouette_contains_coverage():
     assert np.hypot(0.5 / 64 - 0.5, 0.5 / 64 - 0.5) <= sil
 
 
-def test_nearest_fill():
-    img = np.zeros((1, 8, 8, 1))
-    known = np.zeros((1, 8, 8), bool)
+def test_smooth_fill():
+    img = np.full((2, 24, 24, 1), 9.0)  # 24: not a power of two; cell 1 has no known texel
+    known = np.zeros((2, 24, 24), bool)
     img[0, 0, 0], known[0, 0, 0] = 1.0, True
-    img[0, 7, 7], known[0, 7, 7] = 2.0, True
-    out = nearest_fill(img, known)[0, ..., 0]
-    yy, xx = np.mgrid[0:8, 0:8]
-    expect = np.where(yy ** 2 + xx ** 2 <= (yy - 7) ** 2 + (xx - 7) ** 2, 1.0, 2.0)
-    tie = yy ** 2 + xx ** 2 == (yy - 7) ** 2 + (xx - 7) ** 2
-    assert (out[~tie] == expect[~tie]).all() and set(out[tie]) <= {1.0, 2.0}
+    img[0, 23, 23], known[0, 23, 23] = 2.0, True
+    out = smooth_fill(img, known)[..., 0]
+    assert out[0, 0, 0] == 1.0 and out[0, 23, 23] == 2.0  # known texels kept
+    assert out[0, 0, 1] == 1.0 and out[0, 23, 22] == 2.0  # neighbours take the near seed
+    assert ((out[0] >= 1.0) & (out[0] <= 2.0)).all()  # holes are blends of the seeds
+    assert (out[1] == 9.0).all()  # empty cell unchanged
 
 
 def test_unpremultiply():
@@ -149,7 +149,7 @@ def test_glb_round_trip_and_determinism():
 
 def test_depth_and_fill_values():
     b = small_baker()
-    # distance 1.5 with R = 1 -> depth (1.5 - 1) / 2 = 0.25; empty texels take the nearest value
+    # distance 1.5 with R = 1 -> depth (1.5 - 1) / 2 = 0.25; empty texels are filled from it
     assert (b.normal_depth[..., 3] == round(0.25 * 255)).all()
     assert (b.albedo[..., 3] > 0).sum() == 4 * 8  # 4 views x 8 covered texels
 

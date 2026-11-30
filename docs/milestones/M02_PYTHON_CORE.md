@@ -28,3 +28,4 @@
 - 2026-11-30: Created as a Rust core.
 - 2026-11-30: Rust dropped; pure Python core. Open risk: numpy in C4D.
 - 2026-11-30: Core in `python/octim` (grid, pixels, glb, baker, check, CLI `views`/`encode`/`inspect`), 17 pytest tests, PNG encoder without Pillow, optional WebP. Fill uses nearest texel (jump flooding). `spec/tools/make_sample.py` now encodes through the core. VA1 open. Usage in `python/README.md`.
+- 2026-11-30: Fill is now push-pull (`smooth_fill`) instead of nearest texel; spec §4.4 allows any same-cell fill and recommends a smooth one. Atlas size: analytic tree PNG -19%, gnome WebP -14% / PNG -9%. First step of the KTX2 plan (smaller files, less GPU memory).
