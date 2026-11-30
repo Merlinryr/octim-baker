@@ -17,16 +17,19 @@ export interface Impostor {
   strips: Uint32Array;
   /** Silhouette radius per view, cell units (spec §6). */
   silhouette: Float32Array;
-  /** Encoded atlas images (PNG / WebP / KTX2 bytes). `depth` only in v2, where it replaces normalDepth's alpha. */
-  albedo: Blob;
-  normalDepth: Blob;
-  depth?: Blob;
+  /** Views per page side (spec §4.7); v1 files are one page, pageCells = grid. */
+  pageCells: number;
+  /** Encoded atlas pages (PNG / WebP / KTX2 bytes), page p = pj * ceil(N / pageCells) + pi.
+   *  `depth` only in v2, where it replaces normalDepth's alpha. */
+  albedo: Blob[];
+  normalDepth: Blob[];
+  depth?: Blob[];
 }
 
+/** Decoded v1 atlases (one page each). */
 export interface ImpostorImages {
   albedo: ImageBitmap;
   normalDepth: ImageBitmap;
-  depth?: ImageBitmap;
 }
 
 type Json = Record<string, any>;
@@ -51,9 +54,12 @@ export function decodeGltf(gltf: Json, buffer: ArrayBuffer, binStart = 0): Impos
   if (!(ext.version >= 1)) throw new Error("extension has no valid version");
   if (ext.version > VERSION) throw new Error(`${EXT} version ${ext.version} is newer than ${VERSION}`);
   if ((ext.version >= 2) !== ("depth" in ext)) throw new Error(`version ${ext.version} ${ext.version >= 2 ? "needs" : "cannot have"} a depth atlas`);
-  if (ext.layout !== "hemi"&& ext.layout !== "full") throw new Error(`unknown layout ${ext.layout}`);
+  if (ext.layout !== "hemi" && ext.layout !== "full") throw new Error(`unknown layout ${ext.layout}`);
   const n: number = ext.grid;
   if (!Number.isInteger(n) || n < 2) throw new Error(`invalid grid ${n}`);
+  const cells: number = ext.version >= 2 ? ext.pageCells : n;
+  if (!Number.isInteger(cells) || cells < 1 || cells > n) throw new Error(`invalid pageCells ${cells}`);
+  const pageCount = Math.ceil(n / cells) ** 2;
 
   const bytesOf = (bufferView: number): Uint8Array => {
     const bv = gltf.bufferViews[bufferView];
@@ -67,11 +73,15 @@ export function decodeGltf(gltf: Json, buffer: ArrayBuffer, binStart = 0): Impos
     const start = binStart + (bv.byteOffset ?? 0) + (acc.byteOffset ?? 0);
     return buffer.slice(start, start + n * n * size); // copy: aligned and detached from the file
   };
-  const image = (textureInfo: Json): Blob => {
-    const tex = gltf.textures[textureInfo.index];
-    const source = tex.source ?? tex.extensions?.EXT_texture_webp?.source ?? tex.extensions?.KHR_texture_basisu?.source;
-    const img = gltf.images[source];
-    return new Blob([bytesOf(img.bufferView) as BlobPart], { type: img.mimeType });
+  const pages = (info: Json): Blob[] => {
+    const infos = (ext.version >= 2 ? info : [info]) as Json[];
+    if (!Array.isArray(infos) || infos.length !== pageCount) throw new Error(`expected ${pageCount} atlas page(s)`);
+    return infos.map((textureInfo) => {
+      const tex = gltf.textures[textureInfo.index];
+      const source = tex.source ?? tex.extensions?.EXT_texture_webp?.source ?? tex.extensions?.KHR_texture_basisu?.source;
+      const img = gltf.images[source];
+      return new Blob([bytesOf(img.bufferView) as BlobPart], { type: img.mimeType });
+    });
   };
 
   return {
@@ -83,19 +93,19 @@ export function decodeGltf(gltf: Json, buffer: ArrayBuffer, binStart = 0): Impos
     alphaCutoff: ext.alphaCutoff ?? 0.5,
     strips: new Uint32Array(accessorBytes(ext.strips, 5123, "VEC4", 8)),
     silhouette: new Float32Array(accessorBytes(ext.silhouette, 5126, "SCALAR", 4)),
-    albedo: image(ext.albedo),
-    normalDepth: image(ext.normalDepth),
-    ...(ext.depth ? { depth: image(ext.depth) } : {}),
+    pageCells: cells,
+    albedo: pages(ext.albedo),
+    normalDepth: pages(ext.normalDepth),
+    ...(ext.depth ? { depth: pages(ext.depth) } : {}),
   };
 }
 
-/** Decode the atlases without premultiplying alpha or converting colour spaces (spec §4.5). */
+/** Decode v1 atlases without premultiplying alpha or converting colour spaces (spec §4.5). */
 export async function decodeImages(impostor: Impostor): Promise<ImpostorImages> {
-  if (impostor.albedo.type === "image/ktx2") throw new Error("KTX2 atlases need a transcoder: load the file with the three.js adapter and GLTFLoader.setKTX2Loader");
+  if (impostor.version >= 2) throw new Error("v2 atlases (KTX2, pages) need the three.js adapter with GLTFLoader.setKTX2Loader");
   const opts: ImageBitmapOptions = { premultiplyAlpha: "none", colorSpaceConversion: "none" };
-  const [albedo, normalDepth, depth] = await Promise.all(
-    [impostor.albedo, impostor.normalDepth, impostor.depth].map((b) => b && createImageBitmap(b, opts)));
-  return { albedo: albedo!, normalDepth: normalDepth!, ...(depth ? { depth } : {}) };
+  const [albedo, normalDepth] = await Promise.all([impostor.albedo[0], impostor.normalDepth[0]].map((b) => createImageBitmap(b, opts)));
+  return { albedo, normalDepth };
 }
 
 /** Cell [i, j] of the view nearest to a unit direction (impostor -> viewer), spec §3. Mirrors gridOf in shaders.ts. */

@@ -36,7 +36,7 @@ setInstances(tree, instanceData([[0, 0, 0], [5, 0, 0], [0, 0, 5]]));   // local 
 scene.add(gltf.scene);
 ```
 
-- KTX2 files (spec v2): also call `GLTFLoader.setKTX2Loader(new KTX2Loader().setTranscoderPath(...).detectSupport(renderer))`. The M04 renderers reject them.
+- KTX2 files (spec v2): also call `GLTFLoader.setKTX2Loader(new KTX2Loader().setTranscoderPath(...).detectSupport(renderer))`. The M04 renderers reject them. Atlas pages (spec §4.7) load as one `CompressedArrayTexture` per atlas.
 - The material does its own lighting from `material.userData.octim.lightDir` (a uniform, default (0.4, 1, 0.3)), like the reference renderers. Scene lights are ignored. The direction is in the mesh's local space, so it turns with a rotated parent.
 - Output is linear, so three applies its colour space and tone mapping.
 - Frustum culling is off for the mesh, since the card is moved in the vertex shader. Instances have no rotation.

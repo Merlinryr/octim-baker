@@ -9,7 +9,7 @@ import pytest
 
 from octim import Baker, bounding_sphere, inspect
 from octim.__main__ import main
-from octim.glb import png, read
+from octim.glb import pages, png, read, strip_card
 from octim.grid import cell_to_dir, dir_to_grid, frame_basis
 from octim.pixels import decode_strips, smooth_fill, strips_and_silhouette, unpremultiply
 
@@ -155,10 +155,41 @@ def test_ktx2_writes_v2_with_depth_atlas():
     assert report["ok"], report
     gltf, _ = read(data)
     ext = gltf["meshes"][0]["extensions"]["OCTIM_octahedral_impostor"]
-    assert ext["version"] == 2 and ext["depth"] == {"index": 2}
+    assert ext["version"] == 2 and ext["depth"] == [{"index": 2}] and ext["pageCells"] == 2
     assert gltf["extensionsRequired"] == ["KHR_texture_basisu"]
     assert {i["mimeType"] for i in gltf["images"]} == {"image/ktx2"}
     assert all(tuple(v["size"]) == (16, 16) for v in report["images"].values())
+
+
+@pytest.mark.skipif(not shutil.which("ktx"), reason="needs the ktx tool (KTX-Software)")
+def test_ktx2_pages():
+    data = small_baker(grid=3).glb("ktx2", max_page=16)  # 24 texels -> 2x2 pages of 2x2 views, one row/column padded
+    report = inspect(data)
+    assert report["ok"], report
+    gltf, _ = read(data)
+    ext = gltf["meshes"][0]["extensions"]["OCTIM_octahedral_impostor"]
+    assert ext["pageCells"] == 2 and [len(ext[k]) for k in ("albedo", "normalDepth", "depth")] == [4, 4, 4]
+    assert all(tuple(v["size"]) == (16, 16) for v in report["images"].values())
+
+
+def test_pages_layout_and_fallback_uv():
+    grid, s, cells = 3, 8, 2
+    atlas = np.zeros((grid * s, grid * s, 1), np.uint8)
+    for j in range(grid):
+        for i in range(grid):
+            atlas[(grid - 1 - j) * s:(grid - j) * s, i * s:(i + 1) * s] = 1 + j * grid + i
+    out = pages(atlas, grid, cells)
+    assert out.shape == (4, cells * s, cells * s, 1)
+    for j in range(grid):
+        for i in range(grid):
+            lj, li = j % cells, i % cells
+            assert (out[(j // cells) * 2 + i // cells, (cells - 1 - lj) * s, li * s] == 1 + j * grid + i).all()
+    assert out[1, :s, s:].max() == 0  # padded view (i = 3) stays empty
+    _, uv_full, _, _, p0 = strip_card(1.0, grid, "hemi")
+    _, uv_page, _, _, page = strip_card(1.0, grid, "hemi", cells)
+    fi, fj = np.floor(uv_full[0, 0] * grid + 1e-6), np.floor((1 - uv_full[0, 1]) * grid + 1e-6)
+    assert p0 == 0 and page == (fj // cells) * 2 + fi // cells
+    assert np.allclose(uv_page[:, 0] * cells + (fi // cells) * cells, uv_full[:, 0] * grid)
 
 
 def test_v1_rejects_depth_atlas():

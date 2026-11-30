@@ -19,8 +19,10 @@ describe("decode", () => {
       Array.from({ length: 8 }, (_, r) => stripRow(imp, k, r)).reduce((s, e) => s + (e ? e[1] - e[0] : 0), 0) / 8);
     expect(area.reduce((a, b) => a + b) / 256).toBeCloseTo(0.2565, 3); // python -m octim inspect
     expect(Math.min(...imp.silhouette)).toBeCloseTo(0.2422, 3);
-    expect(imp.albedo.type).toBe("image/webp");
-    const webp = new Uint8Array(await imp.albedo.arrayBuffer());
+    expect(imp.pageCells).toBe(16);
+    expect(imp.albedo.length).toBe(1);
+    expect(imp.albedo[0].type).toBe("image/webp");
+    const webp = new Uint8Array(await imp.albedo[0].arrayBuffer());
     expect(String.fromCharCode(...webp.slice(8, 12))).toBe("WEBP");
   });
 

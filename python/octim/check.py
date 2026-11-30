@@ -72,21 +72,37 @@ def inspect(data):
 
     strips_at = accessor(ext["strips"], 5123, "VEC4", 4)
     sil_at = accessor(ext["silhouette"], 5126, "SCALAR", 4)
-    images = {}
+    v2 = ext["version"] >= 2  # v2: one textureInfo per page, pageCells views per page side (spec §4.7)
+    cells = ext.get("pageCells") if v2 else n
+    if "pageCells" in ext and not v2:
+        errors.append("pageCells needs version 2")
+    if v2 and not (isinstance(cells, int) and 1 <= cells <= n):
+        errors.append(f"pageCells {cells!r} must be an integer in [1, grid]")
+        cells = n
+    count = (-(-n // cells)) ** 2
+    images, sizes = {}, set()
     for key in [k for k in ("albedo", "normalDepth", "depth") if k in ext]:
-        tex = gltf["textures"][ext[key]["index"]]
-        src = tex.get("source", next((e["source"] for e in tex.get("extensions", {}).values() if "source" in e), None))
-        img = gltf["images"][src]
-        view = gltf["bufferViews"][img["bufferView"]]
-        blob = bin_[view.get("byteOffset", 0):view.get("byteOffset", 0) + view["byteLength"]]
-        size = image_size(blob, img.get("mimeType"))
-        images[key] = {"mimeType": img.get("mimeType"), "size": size}
-        if size is None:
-            errors.append(f"{key}: image size unreadable")
-        elif size[0] != size[1] or size[0] % n or (size[0] // n) % 8:
-            errors.append(f"{key}: {size} is not square with a cell size that is a multiple of 8")
-        if img.get("mimeType") == "image/ktx2" and "depth" not in ext:
-            errors.append(f"{key}: KTX2 atlases need version 2 (separate depth atlas)")
+        infos = ext[key] if v2 else [ext[key]]
+        if not isinstance(infos, list) or len(infos) != count:
+            errors.append(f"{key}: expected {'a list of ' if v2 else ''}{count} page(s)")
+            continue
+        for info in infos:
+            tex = gltf["textures"][info["index"]]
+            src = tex.get("source", next((e["source"] for e in tex.get("extensions", {}).values() if "source" in e), None))
+            img = gltf["images"][src]
+            view = gltf["bufferViews"][img["bufferView"]]
+            blob = bin_[view.get("byteOffset", 0):view.get("byteOffset", 0) + view["byteLength"]]
+            size = image_size(blob, img.get("mimeType"))
+            sizes.add(None if size is None else tuple(size))
+            if img.get("mimeType") == "image/ktx2" and not v2:
+                errors.append(f"{key}: KTX2 atlases need version 2 (separate depth atlas)")
+        images[key] = {"mimeType": img.get("mimeType"), "size": size, "pages": len(infos)}
+    if None in sizes:
+        errors.append("image size unreadable")
+    elif len(sizes) > 1:
+        errors.append(f"all atlas pages must have one size, got {sorted(sizes)}")
+    elif sizes and ((s := sizes.pop())[0] != s[1] or s[0] % cells or (s[0] // cells) % 8):
+        errors.append(f"pages of {s} are not square with a cell size that is a multiple of 8")
     report = {"ok": False, "errors": errors, "params": {k: ext[k] for k in ("version", "layout", "grid", "radius", "center")}
               | {"alphaCutoff": cutoff}, "images": images}
     if strips_at is not None:

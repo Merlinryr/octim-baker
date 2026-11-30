@@ -22,15 +22,16 @@ The extension sits on a **mesh**: `meshes[m].extensions.OCTIM_octahedral_imposto
 
 | Property | Type | Required | Meaning |
 |---|---|---|---|
-| `version` | integer | yes | `1`, or `2` when `depth` is present. |
+| `version` | integer | yes | `1`, or `2` (separate `depth`, atlas pages). |
 | `layout` | `"hemi"` \| `"full"` | yes | View mapping (§3). |
 | `grid` | integer ≥ 2 | yes | `N`, views per side. |
 | `radius` | number > 0 | yes | `R`, capture-sphere radius, in mesh units. |
 | `center` | number[3] | yes | `C`, capture-sphere center in the **source object's** space. Informative: the mesh is already centered on it (§7). |
 | `alphaCutoff` | number in [0, 1] | no, default 0.5 | Alpha-test threshold for the blended coverage. |
-| `albedo` | textureInfo | yes | Albedo + coverage atlas (§4.2). |
-| `normalDepth` | textureInfo | yes | Normal (+ depth in v1) atlas (§4.3). |
-| `depth` | textureInfo | v2 only, required | Depth atlas (§4.6). MUST be absent in v1. |
+| `albedo` | textureInfo (v1), textureInfo[] (v2, one per page) | yes | Albedo + coverage atlas (§4.2). |
+| `normalDepth` | textureInfo (v1), textureInfo[] (v2) | yes | Normal (+ depth in v1) atlas (§4.3). |
+| `depth` | textureInfo[] | v2 only, required | Depth atlas (§4.6). MUST be absent in v1. |
+| `pageCells` | integer in [1, N] | v2 only, required | Views per page side (§4.7). MUST be absent in v1. |
 | `strips` | accessor index | yes | Strip table (§5). |
 | `silhouette` | accessor index | yes | Silhouette radius per view (§6). |
 
@@ -130,6 +131,16 @@ Texels with coverage 0 MUST NOT be left black. Writers MUST fill RGB of both atl
 - Same size and cell layout as `albedo`. Decoders MUST read depth from here when `version` is 2.
 - Why: block compression (KTX2) shares precision between RGB and A, so depth packed in `normalDepth`.A comes back with ~11/255 error; alone it keeps ~1/255.
 
+### 4.7 Pages (v2)
+
+In v2 each atlas is split into pages, so no texture has to hold the whole grid (devices often cap textures at 4096 or less).
+
+- `P` = `pageCells`, `M = ceil(N / P)` pages per side. Each atlas array has `M²` entries, page `p = pj * M + pi`.
+- View `(i, j)` lives in page `(floor(i / P), floor(j / P))` at local cell `(i mod P, j mod P)`, laid out inside the page like §4.1 with `P` in place of `N`.
+- All pages of all atlases have one size, `P * S` square. Cells past the grid (`i` or `j` ≥ `N`) are never sampled; writers SHOULD leave them zero.
+- Writers SHOULD pick the fewest pages that respect their size limit, split evenly: `M = ceil(N*S / limit)`, `P = ceil(N / M)`. The reference uses limit 2048.
+- Runtimes MAY upload the pages as one array texture (layer = `p`), round the view's cell to an integer before picking the page, and keep the same per-page UV maths. One page (`P = N`) is the v1 layout.
+
 ## 5. Strip table
 
 The card is cut into 8 horizontal rows. Each view stores, per row, where the silhouette starts and ends.
@@ -173,7 +184,8 @@ right = (qR + 17) / 32       // 17/32 .. 1
   - `POSITION`: `(R * (2*side - 1), R * (2*(r + top)/8 - 1), 0)`. The card lies in the z = 0 plane and faces +Z.
   - `_STRIP` (FLOAT VEC2): `(side, 2r + top)`, with `side, top ∈ {0, 1}`. The runtime moves the vertices from this.
   - `TEXCOORD_0`: UVs of the **fallback cell** `floor(g(+Z) + 0.5)` (§3.2): cell `(0, N-1)` for `hemi`, cell `(floor(N/2), 0)` for `full`.
-- The primitive's material is the fallback: `baseColorTexture` = albedo, `alphaMode` MASK, `alphaCutoff` = `alphaCutoff`, `doubleSided` true, metallic 0, roughness 1.
+- In v2, `TEXCOORD_0` addresses the fallback cell inside its page (§4.7).
+- The primitive's material is the fallback: `baseColorTexture` = albedo (v2: the page that holds the fallback cell), `alphaMode` MASK, `alphaCutoff` = `alphaCutoff`, `doubleSided` true, metallic 0, roughness 1.
 - A plain viewer shows the front view on a flat card. An impostor runtime ignores the material and `TEXCOORD_0`.
 
 ## 8. Decoder checklist (informative)
@@ -186,4 +198,4 @@ right = (qR + 17) / 32       // 17/32 .. 1
 ## 9. Changes
 
 - v1 (2026-11-30): first version.
-- v2 (2026-11-30): `depth` atlas; KTX2 allowed only with it. v1 files stay valid; writers emit v1 when they pack depth.
+- v2 (2026-11-30): `depth` atlas and atlas pages (`pageCells`, texture arrays); KTX2 allowed only in v2. v1 files stay valid; the reference writes v2 for KTX2 only.

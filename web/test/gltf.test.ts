@@ -13,5 +13,5 @@ it("decodeGltf (loader plugin path) matches decode on JSON + buffer 0", () => {
   const { albedo, normalDepth, ...a } = decodeGltf(json, bin);
   const { albedo: _a, normalDepth: _n, ...b } = decode(buffer);
   expect(a).toEqual(b);
-  expect(albedo.size).toBe(_a.size);
+  expect(albedo[0].size).toBe(_a[0].size);
 });

@@ -34,17 +34,43 @@ export class OctimLoaderPlugin {
     if (!ext) return null; // sync null: let the loader handle it
     return this.parser.getDependency("buffer", 0).then(async (bin: ArrayBuffer) => {
       const impostor = decodeGltf(this.parser.json, bin);
-      if (impostor.albedo.type !== "image/ktx2") return createImpostorMesh(impostor, await decodeImages(impostor), this.options);
-      // KTX2: GLTFLoader's KHR_texture_basisu path transcodes (needs GLTFLoader.setKTX2Loader); colour space comes from the file
-      const keys = ["albedo", "normalDepth", "depth"] as const;
-      const [albedo, normalDepth, depth] = await Promise.all(keys.map((k) => this.parser.getDependency("texture", ext[k].index)));
+      if (impostor.version < 2) return createImpostorMesh(impostor, await decodeImages(impostor), this.options);
+      // v2 (KTX2): GLTFLoader's KHR_texture_basisu path transcodes each page (needs GLTFLoader.setKTX2Loader);
+      // colour space comes from the file. Several pages become one array texture (spec §4.7).
+      const atlas = async (infos: { index: number }[]) => {
+        const pages = await Promise.all(infos.map((i) => this.parser.getDependency("texture", i.index)));
+        return pages.length === 1 ? pages[0] : stackPages(pages);
+      };
+      const [albedo, normalDepth, depth] = await Promise.all([ext.albedo, ext.normalDepth, ext.depth].map(atlas));
       return createImpostorMesh(impostor, { albedo, normalDepth, depth }, this.options);
     });
   }
 }
 
-/** Atlases as decoded bitmaps (decodeImages) or ready three.js textures (e.g. transcoded KTX2). */
-export type ImpostorTextures = { [K in keyof ImpostorImages]: ImpostorImages[K] | THREE.Texture };
+/** Atlases as decoded v1 bitmaps (decodeImages) or ready three.js textures: transcoded KTX2, one 2D texture or one
+ *  array texture with a layer per page. `depth` only in v2. */
+export interface ImpostorTextures {
+  albedo: ImageBitmap | THREE.Texture;
+  normalDepth: ImageBitmap | THREE.Texture;
+  depth?: THREE.Texture;
+}
+
+/** Stack transcoded pages into one array texture: layers concatenated per mip level, as three uploads them. */
+function stackPages(pages: THREE.CompressedTexture[]) {
+  const [first] = pages, { width, height } = first.image;
+  if (pages.some((p) => p.format !== first.format || p.image.width !== width || p.image.height !== height || p.mipmaps.length !== first.mipmaps.length))
+    throw new Error("atlas pages differ in GPU format or size");
+  const mipmaps = first.mipmaps.map((m: any, level: number) => {
+    const data = new Uint8Array(m.data.byteLength * pages.length);
+    pages.forEach((p: any, k) => data.set(new Uint8Array(p.mipmaps[level].data.buffer, p.mipmaps[level].data.byteOffset, m.data.byteLength), k * m.data.byteLength));
+    return { data, width: m.width, height: m.height };
+  });
+  const t = new THREE.CompressedArrayTexture(mipmaps as any, width, height, pages.length, first.format, first.type);
+  Object.assign(t, { colorSpace: first.colorSpace, minFilter: first.minFilter, magFilter: first.magFilter, wrapS: first.wrapS,
+    wrapT: first.wrapT, flipY: false, generateMipmaps: false, needsUpdate: true });
+  pages.forEach((p) => { p.dispose(); p.mipmaps = []; }); // the loader caches the page objects: drop their copy of the data
+  return t;
+}
 
 /** Mesh drawing instances of one impostor. Local origin = capture center. Default: one instance at the origin. */
 export function createImpostorMesh(impostor: Impostor, images: ImpostorTextures, options: ImpostorMaterialOptions = {}) {
@@ -91,8 +117,9 @@ export function createImpostorMaterial(impostor: Impostor, images: ImpostorTextu
     return t;
   };
   const albedoTex = atlas(images.albedo, THREE.SRGBColorSpace), ndTex = atlas(images.normalDepth, THREE.NoColorSpace);
-  const depthTex = images.depth && atlas(images.depth, THREE.NoColorSpace); // v2: depth in R of its own atlas (spec §4.6)
-  const depthAt = (uv: N): N => (depthTex ? texture(depthTex, uv).level(float(0)).r : texture(ndTex, uv).level(float(0)).a);
+  const depthTex = images.depth; // v2: depth in R of its own atlas (spec §4.6)
+  // pages (spec §4.7): v1 and single-page files are one page of N x N views, so the same maths covers them
+  const P = impostor.pageCells, PN = Math.ceil(n / P), paged = (albedoTex as any).isCompressedArrayTexture === true;
 
   const sgn = (x: N) => select(x.greaterThanEqual(0), float(1), float(-1));
   const fold = (p: N) => vec2(float(1).sub(abs(p.y)).mul(sgn(p.x)), float(1).sub(abs(p.x)).mul(sgn(p.y)));
@@ -185,10 +212,14 @@ export function createImpostorMaterial(impostor: Impostor, images: ImpostorTextu
     return cameraProjectionMatrix.mul(cameraViewMatrix).mul(modelWorldMatrix).mul(vec4(inst.xyz.add(p.mul(inst.w)), 1));
   });
 
-  const atlasUV = (cell: N, q: N) => {
+  const atlasAt = (tex: THREE.Texture, cell: N, q: N): N => {
     const c = clamp(q, vec2(0.002), vec2(0.998));
-    return vec2(cell.x.add(c.x).div(n), float(1).sub(cell.y.add(c.y).div(n)));
+    const ci: N = floor(cell.add(0.5)).toVar(); // cells arrive interpolated: round before picking the page
+    const page: N = floor(ci.div(P)).toVar(), local: N = ci.sub(page.mul(P));
+    const s = texture(tex, vec2(local.x.add(c.x).div(P), float(1).sub(local.y.add(c.y).div(P)))).level(float(0));
+    return paged ? s.depth(int(page.y.mul(PN).add(page.x))) : s;
   };
+  const depthAt = (cell: N, q: N): N => (depthTex ? atlasAt(depthTex, cell, q).r : atlasAt(ndTex, cell, q).a);
   const sampleFrame = (cell: N, dv: N, weight: N) => {
     const f = frameDir(cell).toVar();
     const r = frameRight(f).toVar();
@@ -197,13 +228,12 @@ export function createImpostorMaterial(impostor: Impostor, images: ImpostorTextu
     const pk = vPf.sub(dv.mul(dot(vPf, f).div(df)));
     const q = vec2(dot(pk, r), dot(pk, up)).div(R.mul(2)).add(0.5).toVar();
     if (parallax) {
-      const depth = depthAt(atlasUV(cell, q));
+      const depth = depthAt(cell, q);
       q.assign(q.add(vec2(dot(dv, r), dot(dv, up)).div(df).mul(float(0.5).sub(depth))));
     }
     const inside = step(0, q.x).mul(step(0, q.y)).mul(step(q.x, 1)).mul(step(q.y, 1));
-    const uv = atlasUV(cell, q).toVar();
-    const col = texture(albedoTex, uv).level(float(0)).toVar();
-    const nd = texture(ndTex, uv).level(float(0));
+    const col = atlasAt(albedoTex, cell, q).toVar();
+    const nd = atlasAt(ndTex, cell, q);
     return { rgb: col.rgb, a: col.a.mul(inside).mul(weight).toVar(), n: nd.rgb.mul(2).sub(1) };
   };
 

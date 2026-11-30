@@ -15,7 +15,8 @@ from .grid import dir_to_grid
 from .pixels import ROWS
 
 EXT = "OCTIM_octahedral_impostor"
-VERSION = 2  # highest version written; files without a separate depth atlas stay 1
+VERSION = 2  # highest version written: KTX2 files (separate depth, pages); PNG/WebP stay 1
+MAX_PAGE = 2048  # KTX2 page side in texels: loads on devices limited to 4096, with headroom
 # ktx create args per atlas: UASTC + zstd. Depth skips RDO: it drives the parallax step (RDO: p99 error 1 -> 4 / 255).
 KTX2 = {
     "albedo": ["--format", "R8G8B8A8_SRGB", "--assign-tf", "srgb", "--uastc-rdo", "--uastc-rdo-l", "1"],
@@ -24,19 +25,35 @@ KTX2 = {
 }
 
 
-def strip_card(radius, grid, layout):
-    """Spec §7: 8 strips x 4 vertices, 16 triangles, card plane z = 0 facing +Z."""
+def strip_card(radius, grid, layout, cells=None):
+    """Spec §7: 8 strips x 4 vertices, 16 triangles, card plane z = 0 facing +Z. TEXCOORD_0 shows the front view
+    inside its page of cells x cells views (§4.7; default: one page). Returns (pos, uv0, strip, idx, page)."""
+    cells = cells or grid
     fi, fj = (int(np.floor(g + 0.5)) for g in dir_to_grid(np.array([0.0, 0.0, 1.0]), grid, layout))
+    page, (fi, fj) = (fj // cells) * -(-grid // cells) + fi // cells, (fi % cells, fj % cells)
     pos, uv0, strip, idx = [], [], [], []
     for row in range(ROWS):
         base = len(pos)
         for side, top in ((0, 0), (1, 0), (1, 1), (0, 1)):
             y01 = (row + top) / ROWS
             pos.append((radius * (2 * side - 1), radius * (2 * y01 - 1), 0.0))
-            uv0.append(((fi + side) / grid, 1 - (fj + y01) / grid))
+            uv0.append(((fi + side) / cells, 1 - (fj + y01) / cells))
             strip.append((side, 2 * row + top))
         idx += [base, base + 1, base + 2, base, base + 2, base + 3]
-    return (np.array(pos, "<f4"), np.array(uv0, "<f4"), np.array(strip, "<f4"), np.array(idx, "<u2"))
+    return (np.array(pos, "<f4"), np.array(uv0, "<f4"), np.array(strip, "<f4"), np.array(idx, "<u2"), page)
+
+
+def pages(atlas, grid, cells):
+    """Split a (W, W, C) atlas into pages of cells x cells views, page p = pj * P + pi (spec §4.7).
+    Views past the grid stay zero."""
+    s, n = atlas.shape[0] // grid, -(-grid // cells)
+    out = np.zeros((n * n, cells * s, cells * s, atlas.shape[2]), atlas.dtype)
+    for j in range(grid):
+        for i in range(grid):
+            lj, li = j % cells, i % cells  # j = 0 is the bottom row in the atlas and in each page (§4.1)
+            src = atlas[(grid - 1 - j) * s:(grid - j) * s, i * s:(i + 1) * s]
+            out[(j // cells) * n + i // cells, (cells - 1 - lj) * s:(cells - lj) * s, li * s:(li + 1) * s] = src
+    return out
 
 
 def png(rgba):
@@ -101,18 +118,23 @@ def ktx2(rgba, kind):
 
 
 def write(albedo, normal_depth, words, silhouette, *, grid, layout, radius, center,
-          alpha_cutoff=0.5, image_format="png", name="impostor"):
-    """albedo, normal_depth: uint8 (W, W, 4) atlases. words: (N*N, 2) uint32 [L, R]. Returns GLB bytes."""
+          alpha_cutoff=0.5, image_format="png", name="impostor", max_page=MAX_PAGE):
+    """albedo, normal_depth: uint8 (W, W, 4) atlases. words: (N*N, 2) uint32 [L, R]. Returns GLB bytes.
+    KTX2 atlases are split into pages of at most max_page texels per side (spec §4.7)."""
     if image_format not in ("png", "webp", "ktx2"):
         raise ValueError(f"image_format must be 'png', 'webp' or 'ktx2', got {image_format!r}")
+    cells = grid
     if image_format == "ktx2":  # v2: depth in its own atlas; block compression would mix its error with the normals'
+        cells = -(-grid // -(-np.shape(albedo)[0] // max_page))  # fewest pages, split evenly
         depth = np.repeat(np.asarray(normal_depth)[..., 3:], 4, -1)
-        with ThreadPoolExecutor(3) as ex:
-            images = list(ex.map(ktx2, (albedo, normal_depth, depth), ("albedo", "normal", "depth")))
+        jobs = [(page, kind) for atlas, kind in ((albedo, "albedo"), (normal_depth, "normal"), (depth, "depth"))
+                for page in pages(np.asarray(atlas), grid, cells)]
+        with ThreadPoolExecutor(os.cpu_count()) as ex:
+            images = list(ex.map(lambda job: ktx2(*job), jobs))
     else:
         images = [(png if image_format == "png" else webp)(a) for a in (albedo, normal_depth)]
     mime = {"png": "image/png", "webp": "image/webp", "ktx2": "image/ktx2"}[image_format]
-    pos, uv0, strip, idx = strip_card(radius, grid, layout)
+    pos, uv0, strip, idx, front = strip_card(radius, grid, layout, cells)
     blobs = [  # (bytes, bufferView target, accessor fields or None)
         (pos.tobytes(), 34962, dict(componentType=5126, type="VEC3", count=len(pos),
                                     min=pos.min(0).tolist(), max=pos.max(0).tolist())),
@@ -141,7 +163,12 @@ def write(albedo, normal_depth, words, silhouette, *, grid, layout, radius, cent
         tex_ext = "EXT_texture_webp" if image_format == "webp" else "KHR_texture_basisu"
         textures = [{"sampler": 0, "extensions": {tex_ext: {"source": k}}} for k in ids]
         used, required = [EXT, tex_ext], [tex_ext]
-    maps = {"albedo": {"index": 0}, "normalDepth": {"index": 1}} | ({"depth": {"index": 2}} if len(images) > 2 else {})
+    if image_format == "ktx2":  # v2: one textureInfo per page
+        n = len(images) // 3
+        maps = {k: [{"index": a * n + p} for p in range(n)] for a, k in enumerate(("albedo", "normalDepth", "depth"))}
+        maps["pageCells"] = cells
+    else:
+        maps, front = {"albedo": {"index": 0}, "normalDepth": {"index": 1}}, 0
     gltf = {
         "asset": {"version": "2.0", "generator": "octim"},
         "extensionsUsed": used,
@@ -159,7 +186,7 @@ def write(albedo, normal_depth, words, silhouette, *, grid, layout, radius, cent
         }],
         "materials": [{
             "name": f"{name}_fallback",
-            "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicFactor": 0.0, "roughnessFactor": 1.0},
+            "pbrMetallicRoughness": {"baseColorTexture": {"index": front}, "metallicFactor": 0.0, "roughnessFactor": 1.0},
             "alphaMode": "MASK", "alphaCutoff": alpha_cutoff, "doubleSided": True,
         }],
         # KTX2 ships one level (the shaders read level 0); a mipmap minFilter would make it incomplete in other loaders

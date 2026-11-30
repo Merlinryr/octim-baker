@@ -122,8 +122,8 @@ async function threeView(canvas: HTMLCanvasElement, imp: Impostor, buffer: Array
 
 async function load(buffer: ArrayBuffer) {
   const imp = decode(buffer);
-  const images = imp.albedo.type === "image/ktx2" ? null : await decodeImages(imp); // KTX2: only the three.js adapter transcodes
-  const need = () => images ?? (() => { throw new Error("KTX2 file: use ?api=three or three-webgl"); })();
+  const images = imp.version >= 2 ? null : await decodeImages(imp); // v2 (KTX2, pages): only the three.js adapter loads it
+  const need = () => images ?? (() => { throw new Error("v2 (KTX2) file: use ?api=three or three-webgl"); })();
   const apis = q.has("compare") ? (q.get("compare") || "webgpu,webgl2").split(",") : [q.get("api") ?? "webgpu"];
   $("views").replaceChildren();
   const views: View[] = [];

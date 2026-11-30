@@ -14,15 +14,17 @@
       "description": "Capture-sphere center in the source object's space."
     },
     "alphaCutoff": { "type": "number", "minimum": 0, "maximum": 1, "default": 0.5 },
-    "albedo": { "$ref": "#/$defs/textureInfo", "description": "RGB sRGB albedo, A straight coverage." },
-    "normalDepth": { "$ref": "#/$defs/textureInfo", "description": "RGB object-space normal (n*0.5+0.5), A depth (v1 only). Linear." },
-    "depth": { "$ref": "#/$defs/textureInfo", "description": "v2 only, required there: R depth. Linear." },
+    "albedo": { "$ref": "#/$defs/atlas", "description": "RGB sRGB albedo, A straight coverage. v2: one textureInfo per page." },
+    "normalDepth": { "$ref": "#/$defs/atlas", "description": "RGB object-space normal (n*0.5+0.5), A depth (v1 only). Linear. v2: one textureInfo per page." },
+    "depth": { "type": "array", "items": { "$ref": "#/$defs/textureInfo" }, "minItems": 1, "description": "v2 only, required there: R depth, one textureInfo per page. Linear." },
+    "pageCells": { "type": "integer", "minimum": 1, "description": "v2 only, required there: views per page side (P)." },
     "strips": { "type": "integer", "minimum": 0, "description": "Accessor: UNSIGNED_SHORT VEC4, N*N elements, 8-row strip table." },
     "silhouette": { "type": "integer", "minimum": 0, "description": "Accessor: FLOAT SCALAR, N*N elements, silhouette radius in cell units." },
     "extensions": { "type": "object" },
     "extras": {}
   },
   "$defs": {
+    "atlas": { "oneOf": [{ "$ref": "#/$defs/textureInfo" }, { "type": "array", "items": { "$ref": "#/$defs/textureInfo" }, "minItems": 1 }] },
     "textureInfo": {
       "type": "object",
       "required": ["index"],

@@ -72,10 +72,10 @@ class Baker:
         self.words[k] = (left, right)
         self.added[k] = True
 
-    def glb(self, image_format="png", name="impostor"):
+    def glb(self, image_format="png", name="impostor", max_page=glb.MAX_PAGE):
         missing = int((~self.added).sum())
         if missing:
             raise RuntimeError(f"{missing} of {self.added.size} views were never added")
         return glb.write(self.albedo, self.normal_depth, self.words, self.silhouette,
                          grid=self.grid, layout=self.layout, radius=self.radius, center=self.center,
-                         alpha_cutoff=self.alpha_cutoff, image_format=image_format, name=name)
+                         alpha_cutoff=self.alpha_cutoff, image_format=image_format, name=name, max_page=max_page)

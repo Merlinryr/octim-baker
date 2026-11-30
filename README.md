@@ -103,7 +103,7 @@ WebGL2, three.js details and the full API: [web/README.md](web/README.md). Bakin
 
 ## Status
 
-Early. The format spec is done. The Blender extension, Python core and web runtime work and are tested, but not finished: no mipmaps, no per-instance rotation, KTX2 only through the three.js adapter. See the [roadmap](docs/ROADMAP.md). The three.js adapter works (WebGPURenderer); a Babylon adapter and a Cinema 4D plugin are planned.
+Early. The format spec is done. The Blender extension, Python core and web runtime work and are tested, but not finished: no mipmaps, no per-instance rotation, KTX2 only through the three.js adapter (pages of ≤ 2048² in a texture array, so bakes above 4K load). See the [roadmap](docs/ROADMAP.md). The three.js adapter works (WebGPURenderer); a Babylon adapter and a Cinema 4D plugin are planned.
 
 ## Resources
 
