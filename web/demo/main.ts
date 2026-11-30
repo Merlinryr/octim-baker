@@ -1,9 +1,12 @@
-// Viewer for OCTIM impostors. Query: ?api=webgpu|webgl2  ?compare (both side by side)  ?cam=yaw,pitch,dist  ?static  ?src=url.glb
-import sampleUrl from "../../spec/samples/tree.glb?url";
+// Viewer for OCTIM impostors. Query: ?api=webgpu|webgl2|three|three-webgl  ?compare[=api,api] (side by side, default webgpu,webgl2)  ?cam=yaw,pitch,dist  ?static  ?src=url.glb
+import sampleUrl from "../../spec/samples/octim_gnome.glb?url";
 import {
   decode, decodeImages, instanceData, nearestView, stripRow, FLAG_BLEND, FLAG_DEBUG_CARD, FLAG_PARALLAX, FLAG_STRIPS,
   WebGL2ImpostorRenderer, WebGPUImpostorRenderer, type DrawParams, type Impostor, type ImpostorImages,
 } from "../src/index";
+import * as THREE from "three/webgpu";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { OctimLoaderPlugin, createImpostorMaterial, setInstances } from "../src/three";
 
 type View = { api: string; canvas: HTMLCanvasElement; render(p: DrawParams): void; setInstances(d: Float32Array): void };
 const q = new URLSearchParams(location.search);
@@ -75,17 +78,57 @@ function webgl2View(canvas: HTMLCanvasElement, imp: Impostor, images: ImpostorIm
   };
 }
 
+/** three.js adapter path: GLTFLoader + OctimLoaderPlugin on WebGPURenderer (forceWebGL for its WebGL2 backend). */
+async function threeView(canvas: HTMLCanvasElement, imp: Impostor, images: ImpostorImages, buffer: ArrayBuffer, forceWebGL: boolean): Promise<View> {
+  const renderer = new THREE.WebGPURenderer({ canvas, forceWebGL, antialias: false });
+  await renderer.init();
+  const gltf = await new GLTFLoader().register((parser) => new OctimLoaderPlugin(parser) as any).parseAsync(buffer, "");
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color().setRGB(BG[0], BG[1], BG[2], THREE.SRGBColorSpace);
+  scene.add(gltf.scene);
+  scene.updateMatrixWorld();
+  const mesh = gltf.scene.getObjectByProperty("type", "Mesh") as THREE.Mesh;
+  const origin = mesh.getWorldPosition(new THREE.Vector3());
+  const camera = new THREE.PerspectiveCamera(0.8 * (180 / Math.PI), 1, imp.radius * 0.05, imp.radius * 400);
+  (window as any).octimThree = { renderer, scene, camera, mesh }; // console debugging
+  let flags = FLAG_BLEND | FLAG_STRIPS | FLAG_PARALLAX; // the plugin's default material; FLAG_DEBUG_CARD is not ported
+  return {
+    api: forceWebGL ? "three/WebGL2" : "three/WebGPU", canvas,
+    setInstances(d) { // demo instances are world capture centers; the mesh wants its local space
+      const local = d.slice();
+      for (let i = 0; i < local.length; i += 4) { local[i] -= origin.x; local[i + 1] -= origin.y; local[i + 2] -= origin.z; }
+      setInstances(mesh, local);
+    },
+    render(p) {
+      const f = (p.flags ?? flags) & ~FLAG_DEBUG_CARD;
+      if (f !== flags) { // options are compiled into the material
+        flags = f;
+        (mesh.material as THREE.Material).dispose();
+        mesh.material = createImpostorMaterial(imp, images, { blend: !!(f & FLAG_BLEND), strips: !!(f & FLAG_STRIPS), parallax: !!(f & FLAG_PARALLAX) });
+      }
+      const size = renderer.getSize(new THREE.Vector2());
+      if (size.x !== canvas.width || size.y !== canvas.height) renderer.setSize(canvas.width, canvas.height, false);
+      camera.aspect = canvas.width / canvas.height;
+      camera.updateProjectionMatrix();
+      camera.position.fromArray(p.cameraPosition as number[]);
+      camera.lookAt(...imp.center);
+      renderer.render(scene, camera);
+    },
+  };
+}
+
 async function load(buffer: ArrayBuffer) {
   const imp = decode(buffer);
   const images = await decodeImages(imp);
-  const apis = q.has("compare") ? ["webgpu", "webgl2"] : [q.get("api") ?? "webgpu"];
+  const apis = q.has("compare") ? (q.get("compare") || "webgpu,webgl2").split(",") : [q.get("api") ?? "webgpu"];
   $("views").replaceChildren();
   const views: View[] = [];
   for (const api of apis) {
     const canvas = document.createElement("canvas");
     $("views").append(canvas);
     try {
-      views.push(api === "webgl2" ? webgl2View(canvas, imp, images) : await webgpuView(canvas, imp, images));
+      views.push(api.startsWith("three") ? await threeView(canvas, imp, images, buffer, api === "three-webgl")
+        : api === "webgl2" ? webgl2View(canvas, imp, images) : await webgpuView(canvas, imp, images));
     } catch (e) {
       if (api !== "webgpu" || q.has("compare")) throw e;
       console.warn("WebGPU failed, falling back to WebGL2:", e);

@@ -1,0 +1,213 @@
+/**
+ * three.js adapter (entry `octim-web/three`): a GLTFLoader plugin that turns the OCTIM_octahedral_impostor mesh into
+ * an instanced impostor with a TSL material. Needs WebGPURenderer (WebGPU, or its WebGL2 fallback).
+ * The TSL below ports the math of shaders.ts line for line (vertex: frames + strip card; fragment: 3-frame blend with
+ * one parallax step). Keep both in sync; the M05 V1 pixel diff against the M04 renderer checks it.
+ */
+import * as THREE from "three/webgpu";
+import {
+  Discard, Fn, abs, attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, clamp, cross, dot, float, floor,
+  int, ivec2, length, max, min, mix, modelWorldMatrix, modelWorldMatrixInverse, normalize, select, sqrt, step, texture,
+  textureLoad, uniform, varyingProperty, vec2, vec3, vec4,
+} from "three/tsl";
+import { cardIndices, cardVertices } from "./card";
+import { EXT, decodeGltf, decodeImages, stripRow, type Impostor, type ImpostorImages } from "./decode";
+
+type N = any; // TSL nodes: three's node typings are too loose to help here
+
+export interface ImpostorMaterialOptions {
+  /** Blend the 3 nearest views (default true). */
+  blend?: boolean;
+  /** Cut the card to the silhouette strips (default true). */
+  strips?: boolean;
+  /** One depth-parallax step (default true). */
+  parallax?: boolean;
+}
+
+/** GLTFLoader plugin: `new GLTFLoader().register((parser) => new OctimLoaderPlugin(parser))`. */
+export class OctimLoaderPlugin {
+  readonly name = EXT;
+  constructor(private parser: any, private options: ImpostorMaterialOptions = {}) {}
+
+  loadMesh(meshIndex: number): Promise<THREE.Mesh> | null {
+    if (!this.parser.json.meshes[meshIndex].extensions?.[EXT]) return null; // sync null: let the loader handle it
+    return this.parser.getDependency("buffer", 0).then(async (bin: ArrayBuffer) => {
+      const impostor = decodeGltf(this.parser.json, bin);
+      return createImpostorMesh(impostor, await decodeImages(impostor), this.options);
+    });
+  }
+}
+
+/** Mesh drawing instances of one impostor. Local origin = capture center. Default: one instance at the origin. */
+export function createImpostorMesh(impostor: Impostor, images: ImpostorImages, options: ImpostorMaterialOptions = {}) {
+  const geometry = new THREE.InstancedBufferGeometry();
+  const r = impostor.radius;
+  geometry.setAttribute("strip", new THREE.BufferAttribute(cardVertices, 2));
+  geometry.setAttribute("position", new THREE.BufferAttribute( // spec §7 card, only for bounds
+    new Float32Array(Array.from({ length: 32 }, (_, v) => {
+      const side = cardVertices[2 * v], sy = cardVertices[2 * v + 1], row = Math.floor(sy / 2);
+      return [r * (2 * side - 1), r * ((2 * (row + sy - 2 * row)) / 8 - 1), 0];
+    }).flat()), 3));
+  geometry.setIndex(new THREE.BufferAttribute(cardIndices, 1));
+  const mesh = new THREE.Mesh(geometry, createImpostorMaterial(impostor, images, options));
+  mesh.frustumCulled = false; // the card moves in the vertex shader; instances can be anywhere
+  mesh.userData.octim = impostor;
+  setInstances(mesh, new Float32Array([0, 0, 0, 1]));
+  return mesh;
+}
+
+/** Instance data: xyz (local space of the mesh) + uniform scale per instance, see `instanceData`. No rotation. */
+export function setInstances(mesh: THREE.Mesh, data: Float32Array) {
+  const geometry = mesh.geometry as THREE.InstancedBufferGeometry;
+  geometry.setAttribute("octimInstance", new THREE.InstancedBufferAttribute(data, 4));
+  geometry.instanceCount = data.length / 4;
+}
+
+export function createImpostorMaterial(impostor: Impostor, images: ImpostorImages, options: ImpostorMaterialOptions = {}) {
+  const { blend = true, strips = true, parallax = true } = options;
+  const n = impostor.grid, n1 = n - 1, hemi = impostor.layout === "hemi";
+  const R = uniform(impostor.radius), cutoff = uniform(impostor.alphaCutoff), lightDir = uniform(new THREE.Vector3(0.4, 1, 0.3));
+
+  // strip table as floats (WebGPU cannot read integer textures through TSL): texel (view k, row) = (left, right, silhouette)
+  const table = new Float32Array(n * n * 8 * 4);
+  for (let k = 0; k < n * n; k++)
+    for (let row = 0; row < 8; row++) table.set([...(stripRow(impostor, k, row) ?? [1, 0]), impostor.silhouette[k], 0], (row * n * n + k) * 4);
+  const tableTex = new THREE.DataTexture(table, n * n, 8, THREE.RGBAFormat, THREE.FloatType);
+  Object.assign(tableTex, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, generateMipmaps: false, needsUpdate: true });
+  const atlas = (image: ImageBitmap, colorSpace: string) => { // spec §4.5: no premultiplication, top row first
+    const t = new THREE.Texture(image);
+    Object.assign(t, { flipY: false, premultiplyAlpha: false, generateMipmaps: false, colorSpace, needsUpdate: true,
+      minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+    return t;
+  };
+  const albedoTex = atlas(images.albedo, THREE.SRGBColorSpace), ndTex = atlas(images.normalDepth, THREE.NoColorSpace);
+
+  const sgn = (x: N) => select(x.greaterThanEqual(0), float(1), float(-1));
+  const fold = (p: N) => vec2(float(1).sub(abs(p.y)).mul(sgn(p.x)), float(1).sub(abs(p.x)).mul(sgn(p.y)));
+  const gridOf = (d: N): N => {
+    let q: N;
+    if (hemi) {
+      const a = vec3(d.x, d.z.negate(), max(d.y, 0));
+      const p = a.xy.div(max(abs(a.x).add(abs(a.y)).add(a.z), 1e-8)).toVar();
+      q = vec2(p.x.add(p.y), p.x.sub(p.y));
+    } else {
+      const a = vec3(d.x, d.z.negate(), d.y);
+      const p = a.xy.div(abs(a.x).add(abs(a.y)).add(abs(a.z))).toVar();
+      q = select(a.z.lessThan(0), fold(p), p);
+    }
+    return q.mul(0.5).add(0.5).mul(n1);
+  };
+  const frameDir = (ij: N): N => {
+    const e = ij.div(n1).mul(2).sub(1).toVar();
+    let p: N, z: N;
+    if (hemi) {
+      p = vec2(e.x.add(e.y), e.x.sub(e.y)).mul(0.5).toVar();
+      z = float(1).sub(abs(p.x)).sub(abs(p.y));
+    } else {
+      z = float(1).sub(abs(e.x)).sub(abs(e.y)).toVar();
+      p = select(z.lessThan(0), fold(e), e).toVar();
+    }
+    return normalize(vec3(p.x, z, p.y.negate()));
+  };
+  const frameRight = (f: N): N => {
+    const c = cross(vec3(0, 1, 0), f).toVar();
+    return select(length(c).lessThan(1e-6), vec3(1, 0, 0), normalize(c));
+  };
+  const texel = (k: N, row: N): N => textureLoad(texture(tableTex), ivec2(k, row));
+  const unite = (a: N, b: N) => vec2(min(a.x, b.x), max(a.y, b.y));
+  const rowBounds = (ij: N, d: N, rightC: N, row: N, rowDist: N): N => {
+    const k = int(ij.y).mul(n).add(int(ij.x)).toVar();
+    const rk = frameRight(frameDir(ij)).toVar();
+    const rkC = normalize(rk.sub(d.mul(dot(rk, d))).add(rightC.mul(0.0001)));
+    const c = dot(rkC, rightC).toVar();
+    const sinRoll = sqrt(max(float(1).sub(c.mul(c)), 0)).toVar();
+    const own = texel(k, row).toVar();
+    const near = unite(own.xy, unite(texel(k, max(row.sub(1), 0)).xy, texel(k, min(row.add(1), 7)).xy));
+    const edges = select(sinRoll.greaterThan(0.01), near, own.xy).toVar();
+    const grown = select(edges.x.lessThanEqual(edges.y), vec2(edges.x.sub(sinRoll.mul(0.5)), edges.y.add(sinRoll.mul(0.5))), edges);
+    const rows = select(sinRoll.greaterThan(0.24), vec2(0, 1), grown).toVar();
+    const sil = own.z;
+    const h = sqrt(max(sil.mul(sil).sub(rowDist.mul(rowDist)), 0));
+    const circle = select(sil.greaterThan(rowDist), vec2(float(0.5).sub(h), float(0.5).add(h)), vec2(1, 0)).toVar();
+    return vec2(max(rows.x, circle.x), min(rows.y, circle.y));
+  };
+
+  const vPf = varyingProperty("vec3", "vPf"), vCam = varyingProperty("vec3", "vCam");
+  const vA = varyingProperty("vec2", "vA"), vB = varyingProperty("vec2", "vB"), vC = varyingProperty("vec2", "vC");
+  const vW = varyingProperty("vec3", "vW");
+
+  const vertex = Fn(() => {
+    const strip = attribute("strip", "vec2"), inst = attribute("octimInstance", "vec4");
+    const camO = modelWorldMatrixInverse.mul(vec4(cameraPosition, 1)).xyz.sub(inst.xyz).div(inst.w).toVar();
+    const d = normalize(camO).toVar();
+    const g = gridOf(d).toVar();
+    let a: N, b: N, c: N, w: N;
+    if (blend) {
+      const base = clamp(floor(g), vec2(0), vec2(n1 - 1)).toVar();
+      const f = clamp(g.sub(base), vec2(0), vec2(1)).toVar();
+      a = base;
+      b = base.add(select(f.x.greaterThan(f.y), vec2(1, 0), vec2(0, 1)));
+      c = base.add(1);
+      w = vec3(float(1).sub(max(f.x, f.y)), abs(f.x.sub(f.y)), min(f.x, f.y));
+    } else {
+      a = b = c = clamp(floor(g.add(0.5)), vec2(0), vec2(n1));
+      w = vec3(1, 0, 0);
+    }
+    const rightC = normalize(cross(vec3(0, 1, 0), d.add(vec3(0.0001, 0, 0)))).toVar();
+    const upC = cross(d, rightC);
+    const row = int(floor(strip.y.mul(0.5))).toVar();
+    const rowF = float(row).toVar();
+    const ys = rowF.add(strip.y).sub(rowF.mul(2)).div(8);
+    let xs: N = strip.x;
+    if (strips) {
+      const rowDist = max(0, max(rowF.div(8).sub(0.5), float(0.5).sub(rowF.add(1).div(8)))).toVar();
+      const ba = rowBounds(a, d, rightC, row, rowDist).toVar();
+      const bb = rowBounds(b, d, rightC, row, rowDist).toVar();
+      const bc = rowBounds(c, d, rightC, row, rowDist).toVar();
+      const lo = min(ba.x, min(bb.x, bc.x)).sub(1 / 32).toVar();
+      const hi = max(ba.y, max(bb.y, bc.y)).add(1 / 32).toVar();
+      xs = select(lo.greaterThan(hi), float(0.5), clamp(mix(lo, hi, strip.x), 0, 1));
+    }
+    const p = rightC.mul(xs.mul(2).sub(1).mul(R)).add(upC.mul(ys.mul(2).sub(1).mul(R))).toVar();
+    vPf.assign(p); vCam.assign(camO); vA.assign(a); vB.assign(b); vC.assign(c); vW.assign(w);
+    return cameraProjectionMatrix.mul(cameraViewMatrix).mul(modelWorldMatrix).mul(vec4(inst.xyz.add(p.mul(inst.w)), 1));
+  });
+
+  const atlasUV = (cell: N, q: N) => {
+    const c = clamp(q, vec2(0.002), vec2(0.998));
+    return vec2(cell.x.add(c.x).div(n), float(1).sub(cell.y.add(c.y).div(n)));
+  };
+  const sampleFrame = (cell: N, dv: N, weight: N) => {
+    const f = frameDir(cell).toVar();
+    const r = frameRight(f).toVar();
+    const up = cross(f, r).toVar();
+    const df = max(dot(dv, f), 0.05).toVar();
+    const pk = vPf.sub(dv.mul(dot(vPf, f).div(df)));
+    const q = vec2(dot(pk, r), dot(pk, up)).div(R.mul(2)).add(0.5).toVar();
+    if (parallax) {
+      const depth = texture(ndTex, atlasUV(cell, q)).level(float(0)).a;
+      q.assign(q.add(vec2(dot(dv, r), dot(dv, up)).div(df).mul(float(0.5).sub(depth))));
+    }
+    const inside = step(0, q.x).mul(step(0, q.y)).mul(step(q.x, 1)).mul(step(q.y, 1));
+    const uv = atlasUV(cell, q).toVar();
+    const col = texture(albedoTex, uv).level(float(0)).toVar();
+    const nd = texture(ndTex, uv).level(float(0));
+    return { rgb: col.rgb, a: col.a.mul(inside).mul(weight).toVar(), n: nd.rgb.mul(2).sub(1) };
+  };
+
+  const fragment = Fn(() => {
+    const dv = normalize(vCam.sub(vPf)).toVar();
+    const sa = sampleFrame(vA, dv, vW.x), sb = sampleFrame(vB, dv, vW.y), sc = sampleFrame(vC, dv, vW.z);
+    const alpha = sa.a.add(sb.a).add(sc.a).toVar();
+    Discard(alpha.lessThan(cutoff));
+    const rgb = sa.rgb.mul(sa.a).add(sb.rgb.mul(sb.a)).add(sc.rgb.mul(sc.a)).div(alpha);
+    const nrm = normalize(sa.n.mul(sa.a).add(sb.n.mul(sb.a)).add(sc.n.mul(sc.a)).add(vec3(0, 0.0001, 0)));
+    return vec4(rgb.mul(max(dot(nrm, normalize(lightDir)), 0).mul(0.8).add(0.35)), 1); // linear; three encodes output
+  });
+
+  const material = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide });
+  material.vertexNode = vertex();
+  material.colorNode = fragment();
+  material.userData.octim = { lightDir, cutoff };
+  return material;
+}

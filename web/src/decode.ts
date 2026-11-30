@@ -38,7 +38,11 @@ export function decode(buffer: ArrayBuffer): Impostor {
   const gltf: Json = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 20, jsonLength)));
   const binStart = 20 + jsonLength + 8;
   if (binStart > buffer.byteLength) throw new Error("GLB has no binary chunk");
+  return decodeGltf(gltf, buffer, binStart);
+}
 
+/** Decode from parsed glTF JSON and its buffer 0 (`binStart` = where buffer 0 starts in `buffer`). Used by loader plugins. */
+export function decodeGltf(gltf: Json, buffer: ArrayBuffer, binStart = 0): Impostor {
   const meshes = (gltf.meshes ?? []).filter((m: Json) => m.extensions?.[EXT]);
   if (meshes.length !== 1) throw new Error(`expected 1 mesh with ${EXT}, found ${meshes.length}`);
   const ext: Json = meshes[0].extensions[EXT];

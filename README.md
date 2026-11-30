@@ -23,7 +23,7 @@ With `hemi` layout the views cover only the upper half of the sphere (for object
 | [`spec/`](spec/README.md) | `OCTIM_octahedral_impostor` v1: the glTF extension that stores the whole impostor in one `.glb`. Plain glTF viewers still show a flat front-view card. |
 | [`blender/`](blender/README.md) | Blender extension: select objects, click **Bake Impostor**. |
 | [`python/`](python/README.md) | `octim` Python core and CLI. Turns rendered views into a `.glb` and checks files against the spec. |
-| [`web/`](web/README.md) | `octim-web`: zero-dependency decoder and WebGPU / WebGL2 renderer, plus the demo shown above. |
+| [`web/`](web/README.md) | `octim-web`: zero-dependency decoder and WebGPU / WebGL2 renderer, a three.js `GLTFLoader` plugin (`octim-web/three`), and the demo shown above. |
 
 ## Install
 
@@ -85,11 +85,11 @@ r.setInstances(instanceData([[0, 0, 0], [5, 0, 0]]));
 r.draw(renderPass, { viewProj, cameraPosition });
 ```
 
-WebGL2 and the full API: [web/README.md](web/README.md). Baking from your own renderer in Python: [python/README.md](python/README.md).
+WebGL2, the three.js plugin and the full API: [web/README.md](web/README.md#threejs). Baking from your own renderer in Python: [python/README.md](python/README.md).
 
 ## Status
 
-Early. The format spec is done. The Blender extension, Python core and web runtime work and are tested, but not finished: no mipmaps, no per-instance rotation, KTX2 not transcoded. See the [roadmap](docs/ROADMAP.md). three.js / Babylon adapters and a Cinema 4D plugin are planned.
+Early. The format spec is done. The Blender extension, Python core and web runtime work and are tested, but not finished: no mipmaps, no per-instance rotation, KTX2 not transcoded. See the [roadmap](docs/ROADMAP.md). The three.js adapter works (WebGPURenderer); a Babylon adapter and a Cinema 4D plugin are planned.
 
 ## Resources
 
