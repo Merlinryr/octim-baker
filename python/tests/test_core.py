@@ -154,6 +154,19 @@ def test_depth_and_fill_values():
     assert (b.albedo[..., 3] > 0).sum() == 4 * 8  # 4 views x 8 covered texels
 
 
+def test_background_depth_on_edges_is_filled():
+    b = Baker(radius=1.0, center=[0, 0, 0], grid=2, cell=8)
+    alpha = np.zeros((8, 8))
+    alpha[2:6, 2:6] = 1.0
+    alpha[2, 2] = 0.25
+    dist = np.full((8, 8), 1.5)
+    dist[2, 2] = 1e10  # Cycles reports background depth on some partial texels
+    for v in b.views():
+        b.add_view(v["i"], v["j"], np.full((8, 8, 3), 0.5), alpha, np.tile(v["direction"], (8, 8, 1)), dist)
+    assert (b.normal_depth[..., 3] == round(0.25 * 255)).all()
+    assert inspect(b.glb())["ok"]
+
+
 def test_baker_rejects_bad_input():
     with pytest.raises(ValueError):
         Baker(radius=1, center=[0, 0, 0], cell=12)

@@ -37,7 +37,8 @@ class Baker:
 
     def add_view(self, i, j, color, alpha, normal, distance, premultiplied=False):
         """color: (S,S,3) linear RGB. alpha: (S,S) coverage. normal: (S,S,3) object-space unit normal.
-        distance: (S,S) distance from the camera plane. Values under alpha == 0 are ignored."""
+        distance: (S,S) distance from the camera plane. Texels with alpha == 0, or with a distance
+        that is not finite or lies beyond the capture sphere, take the values of the nearest valid texel."""
         s = self.cell
         for nm, a, shape in (("color", color, (s, s, 3)), ("alpha", alpha, (s, s)),
                              ("normal", normal, (s, s, 3)), ("distance", distance, (s, s))):
@@ -49,8 +50,11 @@ class Baker:
         color = np.asarray(color, np.float32)
         if premultiplied:
             color = unpremultiply(color, alpha)
-        depth = (np.asarray(distance, np.float32) - self.radius) / (2 * self.radius)
-        known = alpha > 0
+        distance = np.asarray(distance, np.float32)
+        depth = (distance - self.radius) / (2 * self.radius)
+        # renderers may report background depth (e.g. 1e10) on partly covered edge texels:
+        # anything beyond the back of the capture sphere is treated as missing and filled
+        known = (alpha > 0) & np.isfinite(distance) & (distance <= 3.01 * self.radius)
         stack = np.dstack([color, np.asarray(normal, np.float32), depth])
         if known.any():
             stack = nearest_fill(stack[None], known[None])[0]

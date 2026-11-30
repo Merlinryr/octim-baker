@@ -1,0 +1,17 @@
+schema_version = "1.0.0"
+
+id = "octim"
+version = "0.1.0"
+name = "Octim Impostor Baker"
+tagline = "Bake octahedral impostors into a single glTF file"
+maintainer = "merlino"
+type = "add-on"
+tags = ["Render", "Import-Export"]
+blender_version_min = "4.2.0"
+license = ["SPDX:GPL-3.0-or-later"]
+
+[permissions]
+files = "Write the baked impostor .glb"
+
+[build]
+paths_exclude_pattern = ["__pycache__/", "/.git/", "*.zip"]
