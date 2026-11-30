@@ -66,7 +66,20 @@ imp = load(s.output)
 cell, quads, card = strip_quads(imp, np.array([0.0, 1.0, 0.0]))
 reach = max(np.linalg.norm(np.array(c) - imp["center"]) for q in quads for c in q)
 overlay = {"cell": cell, "quads": len(quads), "inside": bool(reach <= imp["radius"] * 2 ** 0.5 + 1e-6)}
+# bad input: a non-mesh selection reports an error, an empty selection disables the button
+empty = bpy.data.objects.new("octim_test_empty", None)
+bpy.context.scene.collection.objects.link(empty)
+for o in bpy.context.scene.objects:
+    o.select_set(o is empty)
+errors = {}
+try:
+    errors["non_mesh"] = sorted(bpy.ops.octim.bake())
+except RuntimeError as e:  # background mode raises ERROR reports
+    errors["non_mesh"] = str(e)
+empty.select_set(False)
+errors["empty_poll"] = bpy.ops.octim.bake.poll()
+bpy.data.objects.remove(empty)
 octim_blender.unregister()
-report = inspect(data) | {"scene_unchanged": before == after, "operator": sorted(op), "operator_ok": op_report["ok"], "overlay": overlay,
+report = inspect(data) | {"scene_unchanged": before == after, "operator": sorted(op), "operator_ok": op_report["ok"], "overlay": overlay, "errors": errors,
                           "diff": {k: (before[k], after[k]) for k in before if before[k] != after[k]}}
 print("OCTIM " + json.dumps(report), flush=True)

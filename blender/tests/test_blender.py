@@ -34,4 +34,5 @@ def test_headless_bake(tmp_path):
     assert report["operator"] == ["FINISHED"] and report["operator_ok"], report
     assert 0.05 < report["strip_area"]["mean"] < 0.9
     assert report["overlay"]["quads"] > 0 and report["overlay"]["inside"], report["overlay"]
+    assert "geometry" in str(report["errors"]["non_mesh"]) and report["errors"]["empty_poll"] is False, report["errors"]
     assert out.stat().st_size > 1000
