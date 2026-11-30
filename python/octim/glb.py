@@ -1,7 +1,9 @@
 """GLB read/write for OCTIM_octahedral_impostor v1 (spec §2, §4.5, §5-§7)."""
 import io
 import json
+import os
 import struct
+import tempfile
 import zlib
 
 import numpy as np
@@ -44,13 +46,32 @@ def png(rgba):
 
 
 def webp(rgba):
+    """Lossless WebP via Pillow, else OpenImageIO (bundled with Blender)."""
+    rgba = np.ascontiguousarray(rgba, np.uint8)
     try:
         from PIL import Image
+        b = io.BytesIO()
+        Image.fromarray(rgba, "RGBA").save(b, "WEBP", lossless=True, exact=True, method=4)
+        return b.getvalue()
+    except ImportError:
+        pass
+    try:
+        import OpenImageIO as oiio
     except ImportError as e:
-        raise RuntimeError("image_format 'webp' needs Pillow; use 'png' or install Pillow") from e
-    b = io.BytesIO()
-    Image.fromarray(np.ascontiguousarray(rgba, np.uint8), "RGBA").save(b, "WEBP", lossless=True, exact=True, method=4)
-    return b.getvalue()
+        raise RuntimeError("image_format 'webp' needs Pillow or OpenImageIO; use 'png' or install Pillow") from e
+    # OIIO has no `exact` switch, so libwebp would zero RGB under alpha 0 (spec §4.2/§4.4): lift alpha 0 to 1/255.
+    rgba = rgba.copy()
+    rgba[..., 3] = np.maximum(rgba[..., 3], 1)
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "atlas.webp")
+        spec = oiio.ImageSpec(rgba.shape[1], rgba.shape[0], 4, "uint8")
+        spec.attribute("compression", "lossless")
+        spec.attribute("oiio:UnassociatedAlpha", 1)
+        out = oiio.ImageOutput.create(path)
+        if not out or not out.open(path, spec) or not out.write_image(rgba) or not out.close():
+            raise RuntimeError(f"OpenImageIO WebP write failed: {oiio.geterror()}")
+        with open(path, "rb") as fh:
+            return fh.read()
 
 
 def write(albedo, normal_depth, words, silhouette, *, grid, layout, radius, center,

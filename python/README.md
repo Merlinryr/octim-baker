@@ -1,6 +1,6 @@
 # octim (Python core)
 
-Bakes `OCTIM_octahedral_impostor` GLB files ([spec](../spec/README.md)) from rendered views. Needs numpy; Pillow only for WebP.
+Bakes `OCTIM_octahedral_impostor` GLB files ([spec](../spec/README.md)) from rendered views. Needs numpy; WebP needs Pillow or OpenImageIO (Blender bundles OpenImageIO).
 
 Run from this folder, or `pip install -e .` once:
 

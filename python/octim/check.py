@@ -1,5 +1,4 @@
 """Check a GLB against OCTIM_octahedral_impostor v1 and report its contents (reference decoder)."""
-import io
 import struct
 
 import numpy as np
@@ -11,11 +10,16 @@ from .pixels import EDGE_ALPHA, decode_strips
 def image_size(blob, mime):
     if mime == "image/png" and blob[:8] == b"\x89PNG\r\n\x1a\n":
         return struct.unpack(">II", blob[16:24])
-    try:
-        from PIL import Image
-        return Image.open(io.BytesIO(blob)).size
-    except Exception:
-        return None
+    if mime == "image/webp" and blob[:4] == b"RIFF" and blob[8:12] == b"WEBP" and len(blob) >= 30:
+        kind = blob[12:16]
+        if kind == b"VP8L":
+            bits = int.from_bytes(blob[21:25], "little")
+            return (bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1
+        if kind == b"VP8X":
+            return int.from_bytes(blob[24:27], "little") + 1, int.from_bytes(blob[27:30], "little") + 1
+        if kind == b"VP8 ":
+            return (int.from_bytes(blob[26:28], "little") & 0x3FFF, int.from_bytes(blob[28:30], "little") & 0x3FFF)
+    return None
 
 
 def inspect(data):
