@@ -8,7 +8,7 @@
 - Enables: none
 
 ## Requirements
-- [x] R1: Empty texels use a smooth (push-pull) fill (spec §4.4).
+- [x] R1: Empty texels use a smooth (push-pull) fill for RGB and a nearest-texel fill for depth (spec §4.4).
 - [x] R2: Optional separate `depth` atlas (spec v2); writers use it with KTX2, PNG/WebP files stay v1.
 - [x] R3: Python core writes KTX2 (`KHR_texture_basisu`, UASTC + zstd; depth without RDO); `inspect` validates it.
 - [x] R4: three.js adapter loads KTX2 atlases and the `depth` atlas; M04 renderers reject them with a clear error.

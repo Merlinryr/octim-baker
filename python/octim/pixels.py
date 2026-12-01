@@ -1,4 +1,4 @@
-"""Per-cell pixel work: un-premultiply, smooth fill (spec §4.4), sRGB, strips (§5), silhouette (§6).
+"""Per-cell pixel work: un-premultiply, smooth and nearest fill (spec §4.4), sRGB, strips (§5), silhouette (§6).
 Images are row-major, top row first."""
 import numpy as np
 
@@ -32,6 +32,37 @@ def smooth_fill(cells, known):
         fill = np.where(b > 0, a / np.maximum(b, 1e-12), fill.repeat(2, 1).repeat(2, 2))
     keep = known | ~known.any((1, 2))[:, None, None]
     return np.where(keep[..., None], cells, fill[:, :s, :s]).astype(cells.dtype)
+
+
+def nearest_fill(values, known):
+    """Each unknown texel takes the value of its nearest known texel in the same cell (jump flooding).
+    Used for depth: the parallax step reads it just outside the outline, where averaged fills jump.
+    values: (k, S, S, C), known: (k, S, S). Cells with no known texel are unchanged."""
+    k, s = known.shape[:2]
+    yy, xx = np.mgrid[0:s, 0:s].astype(np.int32)
+    far = np.int32(1 << 20)
+    sy = np.where(known, yy, 0).astype(np.int32)
+    sx = np.where(known, xx, 0).astype(np.int32)
+    d = np.where(known, 0, far).astype(np.int32)
+    step = 1 << ((s - 1).bit_length() - 1)
+    while step:
+        for dy in (-step, 0, step):
+            for dx in (-step, 0, step):
+                if dy == dx == 0 or abs(dy) >= s or abs(dx) >= s:
+                    continue
+                src = (slice(max(dy, 0), s + min(dy, 0)), slice(max(dx, 0), s + min(dx, 0)))
+                dst = (slice(max(-dy, 0), s + min(-dy, 0)), slice(max(-dx, 0), s + min(-dx, 0)))
+                cy, cx, dd = sy[:, src[0], src[1]], sx[:, src[0], src[1]], d[:, src[0], src[1]]
+                ey, ex = cy - yy[dst], cx - xx[dst]
+                cd = np.where(dd < far, ey * ey + ex * ex, far)
+                better = cd < d[:, dst[0], dst[1]]
+                np.copyto(sy[:, dst[0], dst[1]], cy, where=better)
+                np.copyto(sx[:, dst[0], dst[1]], cx, where=better)
+                np.copyto(d[:, dst[0], dst[1]], cd, where=better)
+        step //= 2
+    ci = np.arange(k)[:, None, None]
+    out = values[ci, sy, sx]
+    return np.where(((d < far) & ~known)[..., None], out, values)
 
 
 def to_srgb(c):

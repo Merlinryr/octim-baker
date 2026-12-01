@@ -11,7 +11,7 @@ from octim import Baker, bounding_sphere, inspect
 from octim.__main__ import main
 from octim.glb import pages, png, read, strip_card
 from octim.grid import cell_to_dir, dir_to_grid, frame_basis
-from octim.pixels import decode_strips, half_res, smooth_fill, strips_and_silhouette, unpremultiply
+from octim.pixels import decode_strips, half_res, nearest_fill, smooth_fill, strips_and_silhouette, unpremultiply
 
 SPEC = Path(__file__).resolve().parents[2] / "spec"
 
@@ -106,6 +106,19 @@ def test_smooth_fill():
     assert out[0, 0, 0] == 1.0 and out[0, 23, 23] == 2.0  # known texels kept
     assert out[0, 0, 1] == 1.0 and out[0, 23, 22] == 2.0  # neighbours take the near seed
     assert ((out[0] >= 1.0) & (out[0] <= 2.0)).all()  # holes are blends of the seeds
+    assert (out[1] == 9.0).all()  # empty cell unchanged
+
+
+def test_nearest_fill():
+    img = np.full((2, 24, 24, 1), 9.0)
+    known = np.zeros((2, 24, 24), bool)
+    img[0, 2, 2], known[0, 2, 2] = 1.0, True
+    img[0, 20, 18], known[0, 20, 18] = 2.0, True
+    out = nearest_fill(img, known)[..., 0]
+    yy, xx = np.mgrid[0:24, 0:24]
+    expect = np.where((yy - 2) ** 2 + (xx - 2) ** 2 <= (yy - 20) ** 2 + (xx - 18) ** 2, 1.0, 2.0)
+    tie = (yy - 2) ** 2 + (xx - 2) ** 2 == (yy - 20) ** 2 + (xx - 18) ** 2
+    assert (out[0][~tie] == expect[~tie]).all()  # every texel copies its nearest seed
     assert (out[1] == 9.0).all()  # empty cell unchanged
 
 

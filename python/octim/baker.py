@@ -2,7 +2,7 @@
 import numpy as np
 
 from . import glb, grid as grid_mod
-from .pixels import EDGE_ALPHA, half_res, smooth_fill, strips_and_silhouette, to_srgb, unpremultiply
+from .pixels import EDGE_ALPHA, half_res, nearest_fill, smooth_fill, strips_and_silhouette, to_srgb, unpremultiply
 
 
 class Baker:
@@ -56,8 +56,9 @@ class Baker:
         # anything beyond the back of the capture sphere is treated as missing and filled
         known = (alpha > 0) & np.isfinite(distance) & (distance <= 3.01 * self.radius)
         stack = np.dstack([color, np.asarray(normal, np.float32), depth])
-        if known.any():
-            stack = smooth_fill(stack[None], known[None])[0]
+        if known.any():  # color and normals: smooth (compresses well); depth: nearest, continuous at the outline
+            stack[..., :6] = smooth_fill(stack[None, ..., :6], known[None])[0]
+            stack[..., 6:] = nearest_fill(stack[None, ..., 6:], known[None])[0]
         else:
             stack[..., 6] = 0.5  # spec §4.4: empty cell
         n = stack[..., 3:6]

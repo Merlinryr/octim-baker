@@ -115,7 +115,7 @@ up    = cross(f, right)
 
 ### 4.4 Empty texels
 
-Texels with coverage 0 MUST NOT be left black. Writers MUST fill RGB of both atlases, and the depth, from the covered texels of the **same cell**. Any such fill is valid; a smooth one (low-frequency away from the outline) is RECOMMENDED because it compresses far better. The reference ([python/octim](../python/octim/pixels.py)) uses push-pull: coverage-weighted 2x2 averages down to 1x1, then each hole takes the next coarser value. Without this, filtering, mips and the parallax step read garbage at the outline. A cell with no coverage at all gets depth 0.5.
+Texels with coverage 0 MUST NOT be left black. Writers MUST fill RGB of both atlases, and the depth, from the covered texels of the **same cell**. Any such fill is valid. For RGB a smooth one (low-frequency away from the outline) is RECOMMENDED because it compresses far better; the reference ([python/octim](../python/octim/pixels.py)) uses push-pull: coverage-weighted 2x2 averages down to 1x1, then each hole takes the next coarser value. For depth, writers SHOULD copy the nearest covered texel: the parallax step reads depth just outside the outline, and an averaged fill jumps there (notches and stray fragments at the silhouette, measured on a 12×12, 512 px gnome). Without this, filtering, mips and the parallax step read garbage at the outline. A cell with no coverage at all gets depth 0.5.
 
 ### 4.5 Images and sampling
 
