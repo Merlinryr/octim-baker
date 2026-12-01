@@ -7,28 +7,46 @@
     html, body { margin: 0; height: 100%; background: #1d2230; color: #d8dde8; font: 13px/1.4 system-ui, sans-serif; }
     #views { display: flex; height: 100%; }
     canvas { flex: 1; min-width: 0; height: 100%; display: block; touch-action: none; }
-    #panel { position: fixed; top: 8px; left: 8px; background: #0009; padding: 8px 10px; border-radius: 6px; display: flex; flex-direction: column; gap: 6px; }
-    #cell { display: block; width: 160px; height: 160px; background: repeating-conic-gradient(#444 0 25%, #333 0 50%) 0 0 / 16px 16px; }
-    #povs { display: block; width: 160px; height: 160px; }
-    #stats { white-space: pre; font-family: ui-monospace, monospace; }
+    #panel { position: fixed; top: 8px; left: 8px; width: 200px; box-sizing: border-box; max-height: calc(100% - 16px); overflow-y: auto; scrollbar-width: thin;
+      background: #000a; padding: 10px; border-radius: 6px; display: flex; flex-direction: column; gap: 10px; }
+    #panel section { display: flex; flex-direction: column; gap: 4px; }
+    #panel h3 { margin: 0 0 2px; font-size: 10px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: #8a93a6; }
+    #panel label { display: flex; align-items: center; gap: 6px; }
+    #panel input[type=file], #panel input[type=range], #panel select { min-width: 0; flex: 1; }
+    #panel canvas { flex: none; width: 100%; height: auto; aspect-ratio: 1; border-radius: 4px; }
+    #cell { background: repeating-conic-gradient(#444 0 25%, #333 0 50%) 0 0 / 16px 16px; }
+    #povs { background: #0005; }
+    #stats { white-space: pre-wrap; font: 11px/1.4 ui-monospace, monospace; color: #aab2c2; }
   </style>
 </head>
 <body>
   <div id="views"></div>
   <div id="panel">
-    <label><input type="file" id="file" accept=".glb" /></label>
-    <label><input type="checkbox" id="blend" checked /> blend 3 views</label>
-    <label><input type="checkbox" id="strips" checked /> silhouette strips</label>
-    <label><input type="checkbox" id="parallax" checked /> depth parallax</label>
-    <label><input type="checkbox" id="card" /> show card (debug)</label>
-    <label><input type="checkbox" id="spin" /> auto rotate</label>
-    <label><input type="checkbox" id="preview" checked /> strip preview (nearest view)</label>
-    <label>instances <select id="count"><option>1</option><option>100</option><option>2500</option><option>10000</option><option>100000</option><option>1000000</option></select></label>
-    <label><input type="color" id="lightColor" value="#ffd27a" /> light color</label>
-    <label><input type="range" id="lightIntensity" min="0" max="4" step="0.05" value="1" /> light intensity</label>
-    <label><input type="checkbox" id="pov" /> baked POVs (debug)</label>
-    <canvas id="cell" width="320" height="320"></canvas>
-    <canvas id="povs" width="320" height="320"></canvas>
+    <section>
+      <h3>File</h3>
+      <input type="file" id="file" accept=".glb" />
+    </section>
+    <section>
+      <h3>Shading</h3>
+      <label><input type="checkbox" id="blend" checked /> blend 3 views</label>
+      <label><input type="checkbox" id="strips" checked /> silhouette strips</label>
+      <label><input type="checkbox" id="parallax" checked /> depth parallax</label>
+      <label><input type="color" id="lightColor" value="#ffd27a" /> light color</label>
+      <label>intensity <input type="range" id="lightIntensity" min="0" max="4" step="0.05" value="1" /></label>
+    </section>
+    <section>
+      <h3>Scene</h3>
+      <label>instances <select id="count"><option>1</option><option>100</option><option>2500</option><option>10000</option><option>100000</option><option>1000000</option></select></label>
+      <label><input type="checkbox" id="spin" /> auto rotate</label>
+    </section>
+    <section>
+      <h3>Debug</h3>
+      <label><input type="checkbox" id="card" /> show card</label>
+      <label><input type="checkbox" id="preview" checked /> nearest view strips</label>
+      <canvas id="cell" width="320" height="320"></canvas>
+      <label><input type="checkbox" id="pov" /> baked POVs</label>
+      <canvas id="povs" width="320" height="320"></canvas>
+    </section>
     <div id="stats"></div>
   </div>
   <script type="module" src="./main.ts"></script>

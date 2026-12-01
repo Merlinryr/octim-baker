@@ -156,7 +156,9 @@ export function createImpostorMaterial(impostor: Impostor, images: ImpostorTextu
   };
   const texel = (k: N, row: N): N => textureLoad(texture(tableTex), ivec2(k, row));
   const unite = (a: N, b: N) => vec2(min(a.x, b.x), max(a.y, b.y));
-  const rowBounds = (ij: N, d: N, rightC: N, row: N, rowDist: N): N => {
+  const rowBounds = (ij: N, d: N, rightC: N, row: N): N => {
+    const rowF = float(row).toVar();
+    const rowDist = max(0, max(rowF.div(8).sub(0.5), float(0.5).sub(rowF.add(1).div(8)))).toVar();
     const k = int(ij.y).mul(n).add(int(ij.x)).toVar();
     const rk = frameRight(frameDir(ij)).toVar();
     const rkC = normalize(rk.sub(d.mul(dot(rk, d))).add(rightC.mul(0.0001)));
@@ -172,6 +174,9 @@ export function createImpostorMaterial(impostor: Impostor, images: ImpostorTextu
     const circle = select(sil.greaterThan(rowDist), vec2(float(0.5).sub(h), float(0.5).add(h)), vec2(1, 0)).toVar();
     return vec2(max(rows.x, circle.x), min(rows.y, circle.y));
   };
+  // boundary b (0..8) between rows b-1 and b: both strips' vertices there get the same x, so the card has no cracks
+  const boundaryBounds = (ij: N, d: N, rightC: N, b: N): N =>
+    unite(rowBounds(ij, d, rightC, max(b.sub(1), 0)), rowBounds(ij, d, rightC, min(b, 7)));
 
   const vPf = varyingProperty("vec3", "vPf"), vCam = varyingProperty("vec3", "vCam");
   const vA = varyingProperty("vec2", "vA"), vB = varyingProperty("vec2", "vB"), vC = varyingProperty("vec2", "vC");
@@ -196,15 +201,14 @@ export function createImpostorMaterial(impostor: Impostor, images: ImpostorTextu
     }
     const rightC = normalize(cross(vec3(0, 1, 0), d.add(vec3(0.0001, 0, 0)))).toVar();
     const upC = cross(d, rightC);
-    const row = int(floor(strip.y.mul(0.5))).toVar();
-    const rowF = float(row).toVar();
-    const ys = rowF.add(strip.y).sub(rowF.mul(2)).div(8);
+    const bndF = strip.y.sub(floor(strip.y.mul(0.5))).toVar(); // (side, 2r + top) -> boundary r + top
+    const bnd = int(bndF).toVar();
+    const ys = bndF.div(8);
     let xs: N = strip.x;
     if (strips) {
-      const rowDist = max(0, max(rowF.div(8).sub(0.5), float(0.5).sub(rowF.add(1).div(8)))).toVar();
-      const ba = rowBounds(a, d, rightC, row, rowDist).toVar();
-      const bb = rowBounds(b, d, rightC, row, rowDist).toVar();
-      const bc = rowBounds(c, d, rightC, row, rowDist).toVar();
+      const ba = boundaryBounds(a, d, rightC, bnd).toVar();
+      const bb = boundaryBounds(b, d, rightC, bnd).toVar();
+      const bc = boundaryBounds(c, d, rightC, bnd).toVar();
       const lo = min(ba.x, min(bb.x, bc.x)).sub(1 / 32).toVar();
       const hi = max(ba.y, max(bb.y, bc.y)).add(1 / 32).toVar();
       xs = select(lo.greaterThan(hi), float(0.5), clamp(mix(lo, hi, strip.x), 0, 1));

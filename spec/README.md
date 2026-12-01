@@ -183,7 +183,7 @@ right = (qR + 17) / 32       // 17/32 .. 1
   - 8 strips × 4 vertices = 32 vertices, 16 triangles, `mode` 4.
   - Indices UNSIGNED_SHORT. Strip `r` uses vertices `4r .. 4r+3` in order (left-bottom, right-bottom, right-top, left-top), as triangles `(0,1,2)` and `(0,2,3)`.
   - `POSITION`: `(R * (2*side - 1), R * (2*(r + top)/8 - 1), 0)`. The card lies in the z = 0 plane and faces +Z.
-  - `_STRIP` (FLOAT VEC2): `(side, 2r + top)`, with `side, top ∈ {0, 1}`. The runtime moves the vertices from this.
+  - `_STRIP` (FLOAT VEC2): `(side, 2r + top)`, with `side, top ∈ {0, 1}`. The runtime moves the vertices from this. A vertex sits on boundary `b = r + top`. The runtime SHOULD place it from the union of rows `b-1` and `b` (clamped to 0..7), so the two strips meeting at a boundary share its vertices and leave no crack.
   - `TEXCOORD_0`: UVs of the **fallback cell** `floor(g(+Z) + 0.5)` (§3.2): cell `(0, N-1)` for `hemi`, cell `(floor(N/2), 0)` for `full`.
 - In v2, `TEXCOORD_0` addresses the fallback cell inside its page (§4.7).
 - The primitive's material is the fallback: `baseColorTexture` = albedo (v2: the page that holds the fallback cell), `alphaMode` MASK, `alphaCutoff` = `alphaCutoff`, `doubleSided` true, metallic 0, roughness 1.

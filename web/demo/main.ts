@@ -222,7 +222,7 @@ function frame() {
   frames++;
   const now = performance.now();
   if (now - last > 500) { fps = (frames * 1000) / (now - last); frames = 0; last = now; }
-  $("stats").textContent = `${views.map((v) => v.api).join(" | ")}  ${fps.toFixed(0)} fps\n${imp.grid}x${imp.grid} ${imp.layout}, R ${imp.radius.toFixed(2)}${cellInfo}${povInfo}`;
+  $("stats").textContent = `${views.map((v) => v.api).join(" | ")}, ${fps.toFixed(0)} fps\n${imp.grid}x${imp.grid} ${imp.layout}, R ${imp.radius.toFixed(2)}${cellInfo}${povInfo}`;
   if (!q.has("static")) requestAnimationFrame(frame);
 }
 
@@ -258,7 +258,7 @@ function drawCell(imp: Impostor, images: ImpostorImages | null, toward: number[]
     ctx.strokeRect(e[0] * W + 1, y + 1, (e[1] - e[0]) * W - 2, W / 8 - 2);
   }
   return `
-view (${i}, ${j}): strips ${(area * 100).toFixed(0)}% of card`;
+view (${i},${j}), strips ${(area * 100).toFixed(0)}%`;
 }
 
 /** Debug: the baked view directions on a unit sphere seen from a fixed angle, the camera direction (cyan),
@@ -300,7 +300,7 @@ function drawPovs(imp: Impostor, toward: number[]) {
   ctx.beginPath(); line(o, c); ctx.stroke();
   ctx.beginPath(); ctx.arc(c.x, c.y, 4, 0, 7); ctx.fill();
   return `
-blend ${cells.map(([i, j], k) => `(${i},${j}) ${weights[k].toFixed(2)}`).join("  ")}`;
+blend ${cells.map(([i, j], k) => `(${i},${j}) ${weights[k].toFixed(2)}`).join("\n      ")}`;
 }
 
 /** Debug-card mode: share of the full card that the strips rasterize, and share that passes the alpha test. */

@@ -79,7 +79,8 @@ fn rowEdges(k: u32, row: i32) -> vec2f {
 
 fn unite(a: vec2f, b: vec2f) -> vec2f { return vec2f(min(a.x, b.x), max(a.y, b.y)); }
 
-fn rowBounds(ij: vec2f, d: vec3f, rightC: vec3f, row: i32, rowDist: f32) -> vec2f {
+fn rowBounds(ij: vec2f, d: vec3f, rightC: vec3f, row: i32) -> vec2f {
+  let rowDist = max(0.0, max(f32(row) / 8.0 - 0.5, 0.5 - f32(row + 1) / 8.0));
   let k = u32(ij.y) * u32(u.grid) + u32(ij.x);
   let rk = frameRight(frameDir(ij));
   let rkC = normalize(rk - d * dot(rk, d) + rightC * 0.0001);
@@ -97,6 +98,11 @@ fn rowBounds(ij: vec2f, d: vec3f, rightC: vec3f, row: i32, rowDist: f32) -> vec2
     circle = vec2f(0.5 - h, 0.5 + h);
   }
   return vec2f(max(rows.x, circle.x), min(rows.y, circle.y));
+}
+
+// boundary b (0..8) between rows b-1 and b: both strips' vertices there get the same x, so the card has no cracks
+fn boundaryBounds(ij: vec2f, d: vec3f, rightC: vec3f, b: i32) -> vec2f {
+  return unite(rowBounds(ij, d, rightC, max(b - 1, 0)), rowBounds(ij, d, rightC, min(b, 7)));
 }
 
 struct VOut {
@@ -128,14 +134,13 @@ struct VOut {
   }
   let rightC = normalize(cross(vec3f(0.0, 1.0, 0.0), d + vec3f(0.0001, 0.0, 0.0)));
   let upC = cross(d, rightC);
-  let row = i32(floor(strip.y * 0.5));
-  let ys = (f32(row) + strip.y - f32(row) * 2.0) / 8.0;
+  let bnd = i32(strip.y - floor(strip.y * 0.5)); // (side, 2r + top) -> boundary r + top
+  let ys = f32(bnd) / 8.0;
   var xs = strip.x;
   if (hasFlag(2u)) {
-    let rowDist = max(0.0, max(f32(row) / 8.0 - 0.5, 0.5 - f32(row + 1) / 8.0));
-    let ba = rowBounds(a, d, rightC, row, rowDist);
-    let bb = rowBounds(b, d, rightC, row, rowDist);
-    let bc = rowBounds(c, d, rightC, row, rowDist);
+    let ba = boundaryBounds(a, d, rightC, bnd);
+    let bb = boundaryBounds(b, d, rightC, bnd);
+    let bc = boundaryBounds(c, d, rightC, bnd);
     let lo = min(ba.x, min(bb.x, bc.x)) - 1.0 / 32.0;
     let hi = max(ba.y, max(bb.y, bc.y)) + 1.0 / 32.0;
     xs = select(clamp(mix(lo, hi, strip.x), 0.0, 1.0), 0.5, lo > hi);
@@ -250,7 +255,8 @@ vec2 rowEdges(int k, int row) {
   return vec2(float(ql) / 32.0, float(qr + 17u) / 32.0);
 }
 vec2 unite(vec2 a, vec2 b) { return vec2(min(a.x, b.x), max(a.y, b.y)); }
-vec2 rowBounds(vec2 ij, vec3 d, vec3 rightC, int row, float rowDist) {
+vec2 rowBounds(vec2 ij, vec3 d, vec3 rightC, int row) {
+  float rowDist = max(0.0, max(float(row) / 8.0 - 0.5, 0.5 - float(row + 1) / 8.0));
   int k = int(ij.y) * int(grid) + int(ij.x);
   vec3 rk = frameRight(frameDir(ij));
   vec3 rkC = normalize(rk - d * dot(rk, d) + rightC * 0.0001);
@@ -268,6 +274,9 @@ vec2 rowBounds(vec2 ij, vec3 d, vec3 rightC, int row, float rowDist) {
     circle = vec2(0.5 - h, 0.5 + h);
   }
   return vec2(max(rows.x, circle.x), min(rows.y, circle.y));
+}
+vec2 boundaryBounds(vec2 ij, vec3 d, vec3 rightC, int b) {
+  return unite(rowBounds(ij, d, rightC, max(b - 1, 0)), rowBounds(ij, d, rightC, min(b, 7)));
 }
 void main() {
   camO = (camPos - inst.xyz) / inst.w;
@@ -287,14 +296,13 @@ void main() {
   }
   vec3 rightC = normalize(cross(vec3(0.0, 1.0, 0.0), d + vec3(0.0001, 0.0, 0.0)));
   vec3 upC = cross(d, rightC);
-  int row = int(floor(strip.y * 0.5));
-  float ys = (float(row) + strip.y - float(row) * 2.0) / 8.0;
+  int bnd = int(strip.y - floor(strip.y * 0.5));
+  float ys = float(bnd) / 8.0;
   float xs = strip.x;
   if ((flags & 2) != 0) {
-    float rowDist = max(0.0, max(float(row) / 8.0 - 0.5, 0.5 - float(row + 1) / 8.0));
-    vec2 ba = rowBounds(cellA, d, rightC, row, rowDist);
-    vec2 bb = rowBounds(cellB, d, rightC, row, rowDist);
-    vec2 bc = rowBounds(cellC, d, rightC, row, rowDist);
+    vec2 ba = boundaryBounds(cellA, d, rightC, bnd);
+    vec2 bb = boundaryBounds(cellB, d, rightC, bnd);
+    vec2 bc = boundaryBounds(cellC, d, rightC, bnd);
     float lo = min(ba.x, min(bb.x, bc.x)) - 1.0 / 32.0;
     float hi = max(ba.y, max(bb.y, bc.y)) + 1.0 / 32.0;
     xs = lo > hi ? 0.5 : clamp(mix(lo, hi, strip.x), 0.0, 1.0);
