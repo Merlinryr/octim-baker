@@ -73,7 +73,7 @@ cd web
 npm run dev
 ```
 
-Open http://localhost:5180. It loads the 12×12 KTX2 gnome (`web/demo/octim_gnome.glb`, or `octim_gnome_half.glb` with `?half` or on devices with ≤ 4 GB memory) through the three.js adapter; drop your own `.glb` on **Choose file**. Toggle blending, strips and parallax, or raise the instance count. URL options: `?api=webgl2|three|three-webgl`, `?compare=webgpu,three` (side by side), `?src=file.glb`, `?half`, `?cam=yaw,pitch,dist`.
+Open http://localhost:5180. It loads the 12×12 KTX2 gnome (`web/demo/octim_gnome.glb`, or `octim_gnome_half.glb` with `?half` or on devices with ≤ 4 GB memory) through the three.js adapter; drop your own `.glb` on **Choose file**. Toggle blending, strips and parallax, raise the instance count, or tick **baked POVs** to see the baked view directions with the 3 blended views and the camera ray. URL options: `?api=webgl2|three|three-webgl`, `?compare=webgpu,three` (side by side), `?src=file.glb`, `?half`, `?cam=yaw,pitch,dist`.
 
 ### 3. Use it in your own app
 

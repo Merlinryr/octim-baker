@@ -108,8 +108,38 @@ export async function decodeImages(impostor: Impostor): Promise<ImpostorImages> 
   return { albedo, normalDepth };
 }
 
-/** Cell [i, j] of the view nearest to a unit direction (impostor -> viewer), spec §3. Mirrors gridOf in shaders.ts. */
+/** Cell [i, j] of the view nearest to a unit direction (impostor -> viewer), spec §3. */
 export function nearestView(impostor: Impostor, d: ArrayLike<number>): [number, number] {
+  const n1 = impostor.grid - 1, cell = (g: number) => Math.min(n1, Math.max(0, Math.floor(g + 0.5)));
+  const [gx, gy] = gridPoint(impostor, d);
+  return [cell(gx), cell(gy)];
+}
+
+/** The 3 views the shaders blend for a unit direction, with their weights. Mirrors the vertex stage in shaders.ts. */
+export function blendViews(impostor: Impostor, d: ArrayLike<number>): { cells: [number, number][]; weights: number[] } {
+  const n1 = impostor.grid - 1, g = gridPoint(impostor, d);
+  const base = g.map((v) => Math.min(Math.max(Math.floor(v), 0), n1 - 1));
+  const [fx, fy] = g.map((v, k) => Math.min(Math.max(v - base[k], 0), 1));
+  const [i, j] = base;
+  return {
+    cells: [[i, j], fx > fy ? [i + 1, j] : [i, j + 1], [i + 1, j + 1]],
+    weights: [1 - Math.max(fx, fy), Math.abs(fx - fy), Math.min(fx, fy)],
+  };
+}
+
+/** Unit direction (impostor -> camera) of view [i, j], spec §3. Mirrors frameDir in shaders.ts. */
+export function viewDir(impostor: Impostor, i: number, j: number): [number, number, number] {
+  const n1 = impostor.grid - 1, sgn = (x: number) => (x >= 0 ? 1 : -1);
+  const ex = (i / n1) * 2 - 1, ey = (j / n1) * 2 - 1;
+  let px = ex, py = ey, z = 1 - Math.abs(ex) - Math.abs(ey);
+  if (impostor.layout === "hemi") { [px, py] = [(ex + ey) / 2, (ex - ey) / 2]; z = 1 - Math.abs(px) - Math.abs(py); }
+  else if (z < 0) [px, py] = [(1 - Math.abs(ey)) * sgn(ex), (1 - Math.abs(ex)) * sgn(ey)];
+  const len = Math.hypot(px, z, py);
+  return [px / len, z / len, -py / len];
+}
+
+/** Continuous grid point (0..n-1 per axis) of a unit direction. Mirrors gridOf in shaders.ts. */
+export function gridPoint(impostor: Impostor, d: ArrayLike<number>): [number, number] {
   const n = impostor.grid, sgn = (x: number) => (x >= 0 ? 1 : -1);
   let ax = d[0], ay = -d[2], az = d[1], qx: number, qy: number;
   if (impostor.layout === "hemi") {
@@ -121,8 +151,7 @@ export function nearestView(impostor: Impostor, d: ArrayLike<number>): [number, 
     [qx, qy] = [ax / s, ay / s];
     if (az < 0) [qx, qy] = [(1 - Math.abs(qy)) * sgn(qx), (1 - Math.abs(qx)) * sgn(qy)];
   }
-  const cell = (q: number) => Math.min(n - 1, Math.max(0, Math.floor((q * 0.5 + 0.5) * (n - 1) + 0.5)));
-  return [cell(qx), cell(qy)];
+  return [(qx * 0.5 + 0.5) * (n - 1), (qy * 0.5 + 0.5) * (n - 1)];
 }
 
 /** Strip edges of one row (0 = bottom) of one view, in cell units; null when the row is empty. */

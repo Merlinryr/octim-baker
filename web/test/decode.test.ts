@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { decode, nearestView, stripRow } from "../src/decode";
+import { blendViews, decode, nearestView, stripRow, viewDir } from "../src/decode";
 import { cardIndices, cardVertices } from "../src/card";
 
 const sample = readFileSync(fileURLToPath(new URL("../../spec/samples/octim_gnome.glb", import.meta.url)));
@@ -37,6 +37,20 @@ describe("decode", () => {
     for (const v of vectors) {
       if (v.dir[1] < -0.999) continue; // full layout: the four corners all mean straight down
       expect(nearestView({ grid: v.grid, layout: v.layout } as any, v.dir)).toEqual(v.cell);
+    }
+  });
+
+  it("maps views to directions and back, and blends with full weight on a view", () => {
+    for (const layout of ["hemi", "full"]) {
+      const imp = { grid: 8, layout } as any;
+      for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++) {
+        // compare directions: full-layout border cells mirror each other (same direction, two cells)
+        const d = viewDir(imp, i, j), same = (c: number[]) => viewDir(imp, c[0], c[1]).forEach((v, k) => expect(v).toBeCloseTo(d[k]));
+        same(nearestView(imp, d));
+        const { cells, weights } = blendViews(imp, d);
+        expect(weights.reduce((a, b) => a + b)).toBeCloseTo(1);
+        same(cells[weights.indexOf(Math.max(...weights))]);
+      }
     }
   });
 

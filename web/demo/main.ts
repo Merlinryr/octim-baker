@@ -2,7 +2,7 @@
 import fullUrl from "./octim_gnome.glb?url";
 import halfUrl from "./octim_gnome_half.glb?url";
 import {
-  decode, decodeImages, instanceData, nearestView, stripRow, FLAG_BLEND, FLAG_DEBUG_CARD, FLAG_PARALLAX, FLAG_STRIPS,
+  blendViews, decode, decodeImages, instanceData, nearestView, stripRow, viewDir, FLAG_BLEND, FLAG_DEBUG_CARD, FLAG_PARALLAX, FLAG_STRIPS,
   WebGL2ImpostorRenderer, WebGPUImpostorRenderer, type DrawParams, type Impostor, type ImpostorImages,
 } from "../src/index";
 import * as THREE from "three/webgpu";
@@ -216,10 +216,13 @@ function frame() {
   const preview = $<HTMLInputElement>("preview").checked;
   $("cell").style.display = preview ? "" : "none"; // #cell sets display, which beats the hidden attribute
   const cellInfo = preview ? drawCell(imp, state.images, eye.map((v, k) => v - t[k])) : "";
+  const pov = $<HTMLInputElement>("pov").checked;
+  $("povs").style.display = pov ? "" : "none";
+  const povInfo = pov ? drawPovs(imp, eye.map((v, k) => v - t[k])) : "";
   frames++;
   const now = performance.now();
   if (now - last > 500) { fps = (frames * 1000) / (now - last); frames = 0; last = now; }
-  $("stats").textContent = `${views.map((v) => v.api).join(" | ")}  ${fps.toFixed(0)} fps\n${imp.grid}x${imp.grid} ${imp.layout}, R ${imp.radius.toFixed(2)}${cellInfo}`;
+  $("stats").textContent = `${views.map((v) => v.api).join(" | ")}  ${fps.toFixed(0)} fps\n${imp.grid}x${imp.grid} ${imp.layout}, R ${imp.radius.toFixed(2)}${cellInfo}${povInfo}`;
   if (!q.has("static")) requestAnimationFrame(frame);
 }
 
@@ -256,6 +259,48 @@ function drawCell(imp: Impostor, images: ImpostorImages | null, toward: number[]
   }
   return `
 view (${i}, ${j}): strips ${(area * 100).toFixed(0)}% of card`;
+}
+
+/** Debug: the baked view directions on a unit sphere seen from a fixed angle, the camera direction (cyan),
+ *  the 3 blended views (orange, size = weight) and the nearest one (white ring). Back-facing dots are dimmed. */
+function drawPovs(imp: Impostor, toward: number[]) {
+  const canvas = $<HTMLCanvasElement>("povs"), ctx = canvas.getContext("2d")!, W = canvas.width, r = W * 0.36;
+  const len = Math.hypot(...toward), d = toward.map((v) => v / len);
+  const [ca, sa, cb, sb] = [Math.cos(-0.9), Math.sin(-0.9), Math.cos(0.45), Math.sin(0.45)]; // fixed yaw / pitch, ~90° off the default camera
+  const project = ([x, y, z]: number[]) => {
+    const x1 = x * ca - z * sa, z1 = x * sa + z * ca;
+    return { x: W / 2 + x1 * r, y: W * 0.6 - (y * cb - z1 * sb) * r, front: z1 * cb + y * sb >= -0.05 };
+  };
+  const n = imp.grid, at = (i: number, j: number) => project(viewDir(imp, i, j));
+  const line = (a: { x: number; y: number }, b: { x: number; y: number }) => { ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); };
+  ctx.clearRect(0, 0, W, W);
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = "#ffffff33"; // equator
+  ctx.beginPath();
+  for (let k = 0; k <= 64; k++) { const p = project([Math.cos(k / 10.186), 0, Math.sin(k / 10.186)]); k ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y); }
+  ctx.stroke();
+  ctx.strokeStyle = "#ffffff18"; // grid neighbours
+  ctx.beginPath();
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { if (i < n - 1) line(at(i, j), at(i + 1, j)); if (j < n - 1) line(at(i, j), at(i, j + 1)); }
+  ctx.stroke();
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+    const p = at(i, j);
+    ctx.fillStyle = p.front ? "#d8dde8" : "#d8dde855";
+    ctx.fillRect(p.x - 1.5, p.y - 1.5, 3, 3);
+  }
+  const { cells, weights } = blendViews(imp, d);
+  ctx.fillStyle = "#ff8c19";
+  cells.forEach(([i, j], k) => { const p = at(i, j); ctx.beginPath(); ctx.arc(p.x, p.y, 2 + 8 * weights[k], 0, 7); ctx.fill(); });
+  const [ni, nj] = nearestView(imp, d), np = at(ni, nj);
+  ctx.strokeStyle = "#fff";
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(np.x, np.y, 12, 0, 7); ctx.stroke();
+  const o = project([0, 0, 0]), c = project(d.map((v) => v * 1.3));
+  ctx.strokeStyle = ctx.fillStyle = "#4fd6ff";
+  ctx.beginPath(); line(o, c); ctx.stroke();
+  ctx.beginPath(); ctx.arc(c.x, c.y, 4, 0, 7); ctx.fill();
+  return `
+blend ${cells.map(([i, j], k) => `(${i},${j}) ${weights[k].toFixed(2)}`).join("  ")}`;
 }
 
 /** Debug-card mode: share of the full card that the strips rasterize, and share that passes the alpha test. */
