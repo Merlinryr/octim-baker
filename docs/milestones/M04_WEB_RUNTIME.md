@@ -9,7 +9,7 @@
 
 ## Requirements
 - [x] R1: `decode(ArrayBuffer)` returns params, strip table, silhouettes and image blobs; API-agnostic, no deps.
-- [x] R2: Images decoded with `createImageBitmap` (`premultiplyAlpha: 'none'`, `colorSpaceConversion: 'none'`) for WebP/PNG; KTX2 path optional and lazy-loaded (not done: KTX2 is passed through as a Blob, no transcoder).
+- [x] R2: Images decoded with `createImageBitmap` (`premultiplyAlpha: 'none'`, `colorSpaceConversion: 'none'`) for WebP/PNG; KTX2 path optional and lazy-loaded (KTX2 is decoded to a Blob; the M04 renderers reject KTX2/v2 with a clear error, the three.js adapter transcodes it, see M07 R4).
 - [x] R3: WGSL renderer: 3-frame blend, depth parallax, silhouette strips, roll fix.
 - [x] R4: GLSL ES 3.0 renderer with the same output for WebGL2.
 - [x] R5: Instanced drawing of many impostors (per-instance transform).
@@ -25,5 +25,5 @@
 
 ## Log
 - 2026-11-30: Created.
-- 2026-11-30: `web/` package: zero-dep decoder, WGSL + GLSL ES 3.00 shaders (3-view blend, strips with roll fix and silhouette circle, one-step depth parallax), WebGPU and WebGL2 renderers with instancing, Vite demo (`?compare`, `?src`, debug card). 4 vitest tests. Mip 0 only; fps not measured (hidden browser pane throttles).
-- 2026-11-30: VA1 first try (gnome, 8×8 full, 256 px, 16 samples, cutoff 0.5, PNG; 2048² atlas, R 0.99, ~240 fps WebGPU, strips 27–32 % of card). Close-up shows ghosting (hat band, hand over legs, doubled belt), ragged outline and blur: views ~25–30° apart, and each 256 px view fills ~1300 px on screen. The bake itself is valid. Next try: hemi layout if the camera never goes below, 16 views/side (or 12), 512 px for close-ups; stay at 4096² (16 × 256 or 12 × 512), since 16 × 512 is 8192². Not re-baked yet.
+- 2026-11-30: `web/` package: zero-dep decoder, WGSL + GLSL ES 3.00 shaders (3-view blend, strips with roll fix and silhouette circle, one-step depth parallax), WebGPU and WebGL2 renderers with instancing, Vite demo (`?compare`, `?src`, debug card). 4 vitest tests (now 6). Mip 0 only; fps not measured (hidden browser pane throttles).
+- 2026-11-30: VA1 first try (gnome, 8×8 full, 256 px, 16 samples, cutoff 0.5, PNG; 2048² atlas, R 0.99, ~240 fps WebGPU, strips 27–32 % of card). Close-up shows ghosting (hat band, hand over legs, doubled belt), ragged outline and blur: views ~25–30° apart, and each 256 px view fills ~1300 px on screen. The bake itself is valid. Next try: hemi layout if the camera never goes below, 16 views/side (or 12), 512 px for close-ups; 16 × 256 is 4096², 12 × 512 is 6144² (9 KTX2 pages of 2048², spec §4.7), 16 × 512 is 8192². Not re-baked yet.

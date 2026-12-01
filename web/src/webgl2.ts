@@ -41,8 +41,8 @@ export class WebGL2ImpostorRenderer {
     const silBits = new Uint32Array(impostor.silhouette.buffer, impostor.silhouette.byteOffset, n);
     for (let k = 0; k < n; k++) table.set([impostor.strips[2 * k], impostor.strips[2 * k + 1], silBits[k], 0], 4 * k);
     this.textures = [
-      texture(gl, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.LINEAR, images.albedo),
-      texture(gl, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.LINEAR, images.normalDepth),
+      texture(gl, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.LINEAR_MIPMAP_LINEAR, images.albedo),
+      texture(gl, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.LINEAR_MIPMAP_LINEAR, images.normalDepth),
       texture(gl, gl.RGBA32UI, gl.RGBA_INTEGER, gl.UNSIGNED_INT, gl.NEAREST, table, n),
     ];
     this.setInstances(new Float32Array([...impostor.center, 1]));
@@ -97,8 +97,9 @@ function texture(gl: WebGL2RenderingContext, internal: number, format: number, t
   gl.bindTexture(gl.TEXTURE_2D, t);
   if (src instanceof Uint32Array) gl.texImage2D(gl.TEXTURE_2D, 0, internal, width, 1, 0, format, type, src);
   else gl.texImage2D(gl.TEXTURE_2D, 0, internal, format, type, src);
+  if (filter === gl.LINEAR_MIPMAP_LINEAR) gl.generateMipmap(gl.TEXTURE_2D); // box chain: levels 0-3 stay inside cells (spec §4.5)
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter === gl.NEAREST ? gl.NEAREST : gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   return t;

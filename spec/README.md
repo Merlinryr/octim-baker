@@ -123,7 +123,8 @@ Texels with coverage 0 MUST NOT be left black. Writers MUST fill RGB of both atl
 - KTX2 MUST only be used in v2. Writers SHOULD use UASTC (ETC1S loses too much: albedo 28.6 dB, normals 10° mean on the reference gnome) and SHOULD NOT apply RDO to `depth`. KTX2 `albedo` uses an sRGB format, the others a UNORM one.
 - 8 bits per channel. Writers SHOULD keep RGB under zero alpha intact (e.g. lossless WebP with `exact`).
 - Decoders MUST decode the images **without alpha premultiplication**. `normalDepth` and `depth` MUST also be decoded without colour-space conversion. Premultiplying scales the normals by depth and erases the filled texels of §4.4. In browsers: `createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' })`.
-- Samplers SHOULD clamp to edge. Decoders MUST clamp lookups inside the cell, and SHOULD limit the mip level so one texel never spans more than one cell.
+- Samplers SHOULD clamp to edge. Decoders MUST clamp lookups inside the cell.
+- Mips: decoders SHOULD sample mip `clamp(log2(S * max(|∂(u,v)/∂x|, |∂(u,v)/∂y|)), 0, 3)`, with `(u, v)` the cell coordinates before the parallax shift (the shift jumps at depth edges). `S` is a multiple of 8, so levels 0–3 of a 2x2 box chain never mix cells; higher levels do and MUST NOT be sampled. KTX2 writers SHOULD store levels 0–3 made with a box filter; decoders generate them for PNG and WebP.
 
 ### 4.6 `depth` (v2)
 

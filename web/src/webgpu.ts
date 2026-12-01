@@ -3,6 +3,36 @@ import type { Impostor, ImpostorImages } from "./decode";
 import { wgsl } from "./shaders";
 
 const ALL_FLAGS = 7;
+const MIPS = 4; // spec §4.5: the shader samples levels 0-3 only
+
+/** Fills levels 1..MIPS-1 with exact 2x2 box averages (linear for sRGB: textureLoad decodes, the target encodes). */
+function mipmaps(device: GPUDevice, t: GPUTexture) {
+  const module = device.createShaderModule({ code: /* wgsl */ `
+    @group(0) @binding(0) var src: texture_2d<f32>;
+    @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+      return vec4f(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.0, 1.0);
+    }
+    @fragment fn fs(@builtin(position) p: vec4f) -> @location(0) vec4f {
+      let q = vec2i(p.xy) * 2;
+      return (textureLoad(src, q, 0) + textureLoad(src, q + vec2i(1, 0), 0)
+            + textureLoad(src, q + vec2i(0, 1), 0) + textureLoad(src, q + vec2i(1, 1), 0)) * 0.25;
+    }` });
+  const pipeline = device.createRenderPipeline({
+    layout: "auto", vertex: { module, entryPoint: "vs" },
+    fragment: { module, entryPoint: "fs", targets: [{ format: t.format }] },
+  });
+  const enc = device.createCommandEncoder();
+  for (let level = 1; level < t.mipLevelCount; level++) {
+    const pass = enc.beginRenderPass({ colorAttachments: [{
+      view: t.createView({ baseMipLevel: level, mipLevelCount: 1 }), loadOp: "clear", storeOp: "store" }] });
+    pass.setPipeline(pipeline);
+    pass.setBindGroup(0, device.createBindGroup({ layout: pipeline.getBindGroupLayout(0),
+      entries: [{ binding: 0, resource: t.createView({ baseMipLevel: level - 1, mipLevelCount: 1 }) }] }));
+    pass.draw(3);
+    pass.end();
+  }
+  device.queue.submit([enc.finish()]);
+}
 
 /** Draws instances of one impostor in a WebGPU render pass. */
 export class WebGPUImpostorRenderer {
@@ -31,7 +61,7 @@ export class WebGPUImpostorRenderer {
         { binding: 2, resource: { buffer: buf(impostor.silhouette, GPUBufferUsage.STORAGE) } },
         { binding: 3, resource: textures[0].createView() },
         { binding: 4, resource: textures[1].createView() },
-        { binding: 5, resource: device.createSampler({ magFilter: "linear", minFilter: "linear" }) },
+        { binding: 5, resource: device.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear" }) },
       ],
     });
     this.setInstances(new Float32Array([...impostor.center, 1]));
@@ -58,10 +88,11 @@ export class WebGPUImpostorRenderer {
     });
     const texture = (bitmap: ImageBitmap, format: GPUTextureFormat) => {
       const t = device.createTexture({
-        size: [bitmap.width, bitmap.height], format,
+        size: [bitmap.width, bitmap.height], format, mipLevelCount: MIPS,
         usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
       });
       device.queue.copyExternalImageToTexture({ source: bitmap }, { texture: t, premultipliedAlpha: false }, [bitmap.width, bitmap.height]);
+      mipmaps(device, t);
       return t;
     };
     return new WebGPUImpostorRenderer(device, pipeline, impostor,

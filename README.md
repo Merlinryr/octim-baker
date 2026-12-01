@@ -58,7 +58,7 @@ Open *3D View > Sidebar (N) > Octim*, select your objects and set:
 | Samples | Cycles samples per view. | 16 |
 | Alpha cutoff | Coverage threshold for the outline. | 0.5 |
 | Images | PNG works everywhere. WebP is smaller but needs `EXT_texture_webp`. KTX2 is smallest and GPU-compressed (~2.7x less memory); needs the `ktx` tool (KTX-Software) to bake and the three.js adapter with a `KTX2Loader` to view. | PNG |
-| Half-res file for phones | Also writes `<output>_half.glb`: views at half resolution, a quarter of the memory and download (KTX2 gnome: 2.3 MB → 0.8 MB). Your app loads it on low-memory devices, e.g. when `navigator.deviceMemory <= 4`. Softer up close; meant for small or distant impostors. | off |
+| Half-res file for phones | Also writes `<output>_half.glb`: views at half resolution, a quarter of the memory and download (KTX2 gnome: 3.3 MB → 1.1 MB). Your app loads it on low-memory devices, e.g. when `navigator.deviceMemory <= 4`. Softer up close; meant for small or distant impostors. | off |
 
 Click **Bake Impostor** (Esc cancels). The panel shows the atlas size. Keep it at 4096² or less so all GPUs can load it (16 × 256 or 8 × 512). **Show strips** draws the silhouette strips of the nearest view in the viewport.
 
@@ -73,7 +73,7 @@ cd web
 npm run dev
 ```
 
-Open http://localhost:5180. It loads the gnome sample (`spec/samples/octim_gnome.glb`); drop your own `.glb` on **Choose file**. Toggle blending, strips and parallax, or raise the instance count. URL options: `?api=webgl2|three|three-webgl`, `?compare=webgpu,three` (side by side), `?src=file.glb`, `?cam=yaw,pitch,dist`.
+Open http://localhost:5180. It loads the 12×12 KTX2 gnome (`web/demo/octim_gnome.glb`, or `octim_gnome_half.glb` with `?half` or on devices with ≤ 4 GB memory) through the three.js adapter; drop your own `.glb` on **Choose file**. Toggle blending, strips and parallax, or raise the instance count. URL options: `?api=webgl2|three|three-webgl`, `?compare=webgpu,three` (side by side), `?src=file.glb`, `?half`, `?cam=yaw,pitch,dist`.
 
 ### 3. Use it in your own app
 
@@ -104,7 +104,7 @@ WebGL2, three.js details and the full API: [web/README.md](web/README.md). Bakin
 
 ## Status
 
-Early. The format spec is done. The Blender extension, Python core and web runtime work and are tested, but not finished: no mipmaps, no per-instance rotation, KTX2 only through the three.js adapter (pages of ≤ 2048² in a texture array, so bakes above 4K load). See the [roadmap](docs/ROADMAP.md). The three.js adapter works (WebGPURenderer); a Babylon adapter and a Cinema 4D plugin are planned.
+Early. The format spec is done. The Blender extension, Python core and web runtime work and are tested, but not finished: no per-instance rotation, KTX2 only through the three.js adapter (pages of ≤ 2048² in a texture array, so bakes above 4K load). See the [roadmap](docs/ROADMAP.md). The three.js adapter works (WebGPURenderer); a Babylon adapter and a Cinema 4D plugin are planned.
 
 ## Resources
 

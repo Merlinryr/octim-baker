@@ -1,5 +1,6 @@
-// Viewer for OCTIM impostors. Query: ?api=webgpu|webgl2|three|three-webgl  ?compare[=api,api] (side by side, default webgpu,webgl2)  ?cam=yaw,pitch,dist  ?static  ?src=url.glb
-import sampleUrl from "../../spec/samples/octim_gnome.glb?url";
+// Viewer for OCTIM impostors. Query: ?api=webgpu|webgl2|three|three-webgl  ?compare[=api,api] (side by side, default webgpu,webgl2)  ?cam=yaw,pitch,dist  ?static  ?src=url.glb  ?half
+import fullUrl from "./octim_gnome.glb?url";
+import halfUrl from "./octim_gnome_half.glb?url";
 import {
   decode, decodeImages, instanceData, nearestView, stripRow, FLAG_BLEND, FLAG_DEBUG_CARD, FLAG_PARALLAX, FLAG_STRIPS,
   WebGL2ImpostorRenderer, WebGPUImpostorRenderer, type DrawParams, type Impostor, type ImpostorImages,
@@ -9,8 +10,13 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { KTX2Loader } from "three/addons/loaders/KTX2Loader.js";
 import basisTranscoderUrl from "three/examples/jsm/libs/basis/basis_transcoder.js?url";
 import { OctimLoaderPlugin, createImpostorMaterial, setInstances } from "../src/three";
+import { float, floor, int, sRGBTransferOETF, texture, uniform, uv, vec2, vec4 } from "three/tsl";
 
-type View = { api: string; canvas: HTMLCanvasElement; render(p: DrawParams): void; setInstances(d: Float32Array): void };
+type View = {
+  api: string; canvas: HTMLCanvasElement; render(p: DrawParams): void; setInstances(d: Float32Array): void;
+  /** Atlas cell (i, j) as an image, for files whose atlases only live on the GPU (KTX2). */
+  cell?(i: number, j: number, size: number): Promise<ImageBitmap>;
+};
 const q = new URLSearchParams(location.search);
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const BG = [0.114, 0.133, 0.188];
@@ -93,21 +99,49 @@ async function threeView(canvas: HTMLCanvasElement, imp: Impostor, buffer: Array
   const mesh = gltf.scene.getObjectByProperty("type", "Mesh") as THREE.Mesh;
   const origin = mesh.getWorldPosition(new THREE.Vector3());
   const camera = new THREE.PerspectiveCamera(0.8 * (180 / Math.PI), 1, imp.radius * 0.05, imp.radius * 400);
+  const grid = new THREE.GridHelper(1, 20, 0x5a6478, 0x343c4e); // unit size, scaled to the instance field
+  grid.position.set(imp.center[0], imp.center[1] - imp.radius, imp.center[2]);
+  const bulb = new THREE.Mesh(new THREE.SphereGeometry(imp.radius * 0.06), new THREE.MeshBasicNodeMaterial());
+  // old look: 0.35 ambient + 0.8 x intensity diffuse; three's Lambert divides by pi, hence the pi factors
+  const lamp = new THREE.PointLight(0xffffff, 1, 0, 0);
+  bulb.add(lamp);
+  scene.add(grid, bulb, new THREE.AmbientLight(0xffffff, 0.35 * Math.PI));
   (window as any).octimThree = { renderer, scene, camera, mesh }; // console debugging
-  let flags = FLAG_BLEND | FLAG_STRIPS | FLAG_PARALLAX; // the plugin's default material; FLAG_DEBUG_CARD is not ported
+  let flags = FLAG_BLEND | FLAG_STRIPS | FLAG_PARALLAX; // the plugin's default material
+  // panel preview: draw one atlas cell to a render target and read it back (same page maths as the material)
+  const albedo = mesh.userData.octimTextures.albedo as THREE.Texture, P = imp.pageCells ?? imp.grid;
+  const cellIJ = uniform(new THREE.Vector2()), page = floor(cellIJ.div(P)), local = cellIJ.sub(page.mul(P));
+  const s = texture(albedo, vec2(local.x.add(uv().x).div(P), float(1).sub(local.y.add(uv().y).div(P)))).level(float(0));
+  const sample = (albedo as any).isCompressedArrayTexture ? s.depth(int(page.y.mul(Math.ceil(imp.grid / P)).add(page.x))) : s;
+  const cellMat = new THREE.MeshBasicNodeMaterial({ transparent: true, blending: THREE.NoBlending });
+  cellMat.colorNode = vec4(sRGBTransferOETF(sample.rgb), sample.a); // the target has no colour space: encode here
+  const cellScene = new THREE.Scene().add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), cellMat));
+  const cellCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   return {
     api: forceWebGL ? "three/WebGL2" : "three/WebGPU", canvas,
+    async cell(i, j, size) {
+      const rt = new THREE.RenderTarget(size, size);
+      cellIJ.value.set(i, j);
+      renderer.setRenderTarget(rt);
+      renderer.render(cellScene, cellCam);
+      renderer.setRenderTarget(null);
+      const px = new Uint8ClampedArray((await renderer.readRenderTargetPixelsAsync(rt, 0, 0, size, size)).buffer);
+      rt.dispose();
+      const img = new ImageData(px, size, size);
+      return createImageBitmap(img, { imageOrientation: forceWebGL ? "flipY" : "from-image" }); // WebGL reads rows bottom-up
+    },
     setInstances(d) { // demo instances are world capture centers; the mesh wants its local space
       const local = d.slice();
       for (let i = 0; i < local.length; i += 4) { local[i] -= origin.x; local[i + 1] -= origin.y; local[i + 2] -= origin.z; }
       setInstances(mesh, local);
+      grid.scale.setScalar(Math.max(Math.sqrt(d.length / 4), 2) * imp.radius * 2.2);
     },
     render(p) {
-      const f = (p.flags ?? flags) & ~FLAG_DEBUG_CARD;
+      const f = p.flags ?? flags;
       if (f !== flags) { // options are compiled into the material
         flags = f;
         (mesh.material as THREE.Material).dispose();
-        mesh.material = createImpostorMaterial(imp, mesh.userData.octimTextures, { blend: !!(f & FLAG_BLEND), strips: !!(f & FLAG_STRIPS), parallax: !!(f & FLAG_PARALLAX) });
+        mesh.material = createImpostorMaterial(imp, mesh.userData.octimTextures, { blend: !!(f & FLAG_BLEND), strips: !!(f & FLAG_STRIPS), parallax: !!(f & FLAG_PARALLAX), debugCard: !!(f & FLAG_DEBUG_CARD) });
       }
       const size = renderer.getSize(new THREE.Vector2());
       if (size.x !== canvas.width || size.y !== canvas.height) renderer.setSize(canvas.width, canvas.height, false);
@@ -115,6 +149,14 @@ async function threeView(canvas: HTMLCanvasElement, imp: Impostor, buffer: Array
       camera.updateProjectionMatrix();
       camera.position.fromArray(p.cameraPosition as number[]);
       camera.lookAt(...imp.center);
+      const a = performance.now() / 1500, [cx, cy, cz] = imp.center;
+      const field = grid.scale.x; // orbit and height follow the instance field so far impostors are not lit at grazing angles
+      const orbit = Math.max(imp.radius * 2, field * 0.3), height = Math.max(imp.radius * 1.5, field * 0.25);
+      bulb.position.set(cx + Math.cos(a) * orbit, cy + height, cz + Math.sin(a) * orbit);
+      bulb.scale.setScalar(Math.max(1, field / (imp.radius * 20)));
+      (bulb.material as THREE.MeshBasicNodeMaterial).color.set($<HTMLInputElement>("lightColor").value);
+      lamp.color.copy((bulb.material as THREE.MeshBasicNodeMaterial).color);
+      lamp.intensity = Number($<HTMLInputElement>("lightIntensity").value) * 0.8 * Math.PI;
       renderer.render(scene, camera);
     },
   };
@@ -124,8 +166,9 @@ async function load(buffer: ArrayBuffer) {
   const imp = decode(buffer);
   const images = imp.version >= 2 ? null : await decodeImages(imp); // v2 (KTX2, pages): only the three.js adapter loads it
   const need = () => images ?? (() => { throw new Error("v2 (KTX2) file: use ?api=three or three-webgl"); })();
-  const apis = q.has("compare") ? (q.get("compare") || "webgpu,webgl2").split(",") : [q.get("api") ?? "webgpu"];
+  const apis = q.has("compare") ? (q.get("compare") || "webgpu,webgl2").split(",") : [q.get("api") ?? (images ? "webgpu" : "three")];
   $("views").replaceChildren();
+  gpuCell.key = ""; // a new file: drop the read-back cell
   const views: View[] = [];
   for (const api of apis) {
     const canvas = document.createElement("canvas");
@@ -170,9 +213,9 @@ function frame() {
     const proj = perspective(0.8, w / h, imp.radius * 0.05, imp.radius * 400, v.api === "WebGPU");
     v.render({ viewProj: mul(proj, lookAt(eye, [...t])), cameraPosition: eye, flags });
   }
-  const preview = $<HTMLInputElement>("preview").checked && !!state.images;
+  const preview = $<HTMLInputElement>("preview").checked;
   $("cell").style.display = preview ? "" : "none"; // #cell sets display, which beats the hidden attribute
-  const cellInfo = preview ? drawCell(imp, state.images!, eye.map((v, k) => v - t[k])) : "";
+  const cellInfo = preview ? drawCell(imp, state.images, eye.map((v, k) => v - t[k])) : "";
   frames++;
   const now = performance.now();
   if (now - last > 500) { fps = (frames * 1000) / (now - last); frames = 0; last = now; }
@@ -180,13 +223,25 @@ function frame() {
   if (!q.has("static")) requestAnimationFrame(frame);
 }
 
+const gpuCell: { key: string; img: ImageBitmap | null } = { key: "", img: null };
 /** Panel preview: the atlas cell of the view nearest to the camera, with its baked strips on top. */
-function drawCell(imp: Impostor, images: ImpostorImages, toward: number[]) {
+function drawCell(imp: Impostor, images: ImpostorImages | null, toward: number[]) {
   const len = Math.hypot(...toward), [i, j] = nearestView(imp, toward.map((v) => v / len));
   const canvas = $<HTMLCanvasElement>("cell"), ctx = canvas.getContext("2d")!, W = canvas.width;
-  const n = imp.grid, S = images.albedo.width / n, view = j * n + i;
+  const n = imp.grid, view = j * n + i;
   ctx.clearRect(0, 0, W, W);
-  ctx.drawImage(images.albedo, i * S, (n - 1 - j) * S, S, S, 0, 0, W, W); // j = 0 is the bottom image row
+  if (images) {
+    const S = images.albedo.width / n;
+    ctx.drawImage(images.albedo, i * S, (n - 1 - j) * S, S, S, 0, 0, W, W); // j = 0 is the bottom image row
+  } else { // KTX2 atlases live on the GPU: read the cell back once per view change
+    const key = `${i},${j}`, v = state.views.find((v) => v.cell);
+    if (gpuCell.key === key && gpuCell.img) ctx.drawImage(gpuCell.img, 0, 0, W, W);
+    else if (gpuCell.key !== key && v) {
+      gpuCell.key = key;
+      gpuCell.img = null;
+      v.cell!(i, j, W).then((img) => { if (gpuCell.key === key) gpuCell.img = img; });
+    }
+  }
   ctx.fillStyle = "rgba(255,140,25,0.25)";
   ctx.strokeStyle = "rgba(255,140,25,0.95)";
   ctx.lineWidth = 2;
@@ -255,7 +310,7 @@ async function start(buffer: ArrayBuffer) {
 
 $("file").onchange = async (e) => {
   const f = (e.target as HTMLInputElement).files?.[0];
-  if (f) await start(await f.arrayBuffer());
+  if (f) await start(await f.arrayBuffer()).catch((e) => { $("stats").textContent = String(e); throw e; });
 };
 let drag: { x: number; y: number } | null = null;
 addEventListener("pointerdown", (e) => { if ((e.target as HTMLElement).tagName === "CANVAS") drag = { x: e.clientX, y: e.clientY }; });
@@ -271,4 +326,5 @@ addEventListener("wheel", (e) => {
   dist = (dist || state.imp.radius * 4) * (e.deltaY > 0 ? 1.1 : 0.9);
   if (q.has("static")) frame();
 });
+const sampleUrl = q.has("half") || (navigator as any).deviceMemory <= 4 ? halfUrl : fullUrl; // low-memory devices get the half-res file
 start(await (await fetch(q.get("src") ?? sampleUrl)).arrayBuffer()).catch((e) => { $("stats").textContent = String(e); throw e; });

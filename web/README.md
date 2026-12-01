@@ -37,7 +37,7 @@ scene.add(gltf.scene);
 ```
 
 - KTX2 files (spec v2): also call `GLTFLoader.setKTX2Loader(new KTX2Loader().setTranscoderPath(...).detectSupport(renderer))`. The M04 renderers reject them. Atlas pages (spec §4.7) load as one `CompressedArrayTexture` per atlas.
-- The material does its own lighting from `material.userData.octim.lightDir` (a uniform, default (0.4, 1, 0.3)), like the reference renderers. Scene lights are ignored. The direction is in the mesh's local space, so it turns with a rotated parent.
+- The material is a `MeshStandardNodeMaterial` (roughness 1, metalness 0) fed with the baked albedo and normals, so scene lights, environment maps and fog light it like any mesh. Lights hit the card plane, not the parallax surface: point lights closer than about the impostor radius are slightly off. The raw WebGPU/WebGL2 renderers keep their own single-light shading.
 - Output is linear, so three applies its colour space and tone mapping.
 - Frustum culling is off for the mesh, since the card is moved in the vertex shader. Instances have no rotation.
 - `OctimLoaderPlugin(parser, { blend, strips, parallax })` turns features off (all on by default). To change them later, assign a new `createImpostorMaterial(impostor, images, options)`.
@@ -56,6 +56,5 @@ In the demo, `octimDiff()` (with `?compare`) returns the WebGPU vs WebGL2 pixel 
 
 ## Limits
 
-- Atlases are sampled at mip level 0 only (no mip chain).
 - Instances have position and uniform scale only, no rotation.
 - KTX2 images are decoded to a `Blob` but not transcoded.

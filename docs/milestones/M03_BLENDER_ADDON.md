@@ -28,3 +28,4 @@
 - 2026-11-30: Rust dropped; vendors the Python core.
 - 2026-11-30: Extension in `blender/octim_blender` (bake generator, panel, modal operator, headless `cli.py`), `blender/build.py` vendors the core and builds the zip. Renders a multilayer EXR per view with Cycles in a temporary scene, read with the bundled OpenImageIO (Blender 5 writes one part per pass). Core now fills background depth on edge texels. Headless test passes in Blender 5.2; 8x8 x 256 px bake in ~19 s. R6 (progress/cancel UI) not tested interactively. V3 blocked (needs full kvyverse data).
 - 2026-11-30: R6 ticked. Headless test now checks the non-mesh error and the disabled button on empty selection.
+- 2026-11-30: Panel gains the `KTX2` image option and "Half-res file for phones" (M07).

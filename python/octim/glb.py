@@ -23,6 +23,7 @@ KTX2 = {
     "normal": ["--format", "R8G8B8_UNORM", "--assign-tf", "linear", "--uastc-rdo", "--uastc-rdo-l", "1"],
     "depth": ["--format", "R8_UNORM", "--assign-tf", "linear"],
 }
+MIPS = ["--generate-mipmap", "--mipmap-filter", "box", "--levels", "4"]  # spec §4.5: S is a multiple of 8, so levels 0-3 stay inside cells
 
 
 def strip_card(radius, grid, layout, cells=None):
@@ -109,7 +110,7 @@ def ktx2(rgba, kind):
         src, dst = os.path.join(d, "in.png"), os.path.join(d, "out.ktx2")
         with open(src, "wb") as fh:
             fh.write(png(rgba))
-        r = subprocess.run([exe, "create", *KTX2[kind], "--encode", "uastc", "--uastc-quality", "2", "--zstd", "18", src, dst],
+        r = subprocess.run([exe, "create", *KTX2[kind], *MIPS, "--encode", "uastc", "--uastc-quality", "2", "--zstd", "18", src, dst],
                            capture_output=True, text=True)
         if r.returncode:
             raise RuntimeError(f"ktx create ({kind}) failed: {r.stderr.strip()}")
@@ -189,8 +190,7 @@ def write(albedo, normal_depth, words, silhouette, *, grid, layout, radius, cent
             "pbrMetallicRoughness": {"baseColorTexture": {"index": front}, "metallicFactor": 0.0, "roughnessFactor": 1.0},
             "alphaMode": "MASK", "alphaCutoff": alpha_cutoff, "doubleSided": True,
         }],
-        # KTX2 ships one level (the shaders read level 0); a mipmap minFilter would make it incomplete in other loaders
-        "samplers": [{"magFilter": 9729, "minFilter": 9729 if image_format == "ktx2" else 9987, "wrapS": 33071, "wrapT": 33071}],
+        "samplers": [{"magFilter": 9729, "minFilter": 9987, "wrapS": 33071, "wrapT": 33071}],
         "textures": textures,
         "images": [{"bufferView": 6 + k, "mimeType": mime} for k in ids],
         "accessors": accessors,

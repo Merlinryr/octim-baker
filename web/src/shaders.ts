@@ -3,6 +3,7 @@
  *  - vertex: view direction -> grid point (spec §3.2), 3 frames + weights, camera-facing card cut to the
  *    union of the 3 frames' strips (spec §5) with the roll fix and silhouette circle (spec §6);
  *  - fragment: per-fragment ray, plane projection into each frame, one depth-parallax step, blend.
+ *    Mip level from the unshifted cell uv, capped at 3 (spec §4.5).
  * Math follows the kvyverse ImpostorStrips/ImpostorStripsParallax shaders (CC BY 4.0), see docs/research.
  * Flags: 1 = blend 3 frames, 2 = strips, 4 = depth parallax, 8 = debug: fill the whole card (no alpha test).
  * shortcut: atlases are sampled at mip 0 only (no mip chain), fine at impostor distances; add per-cell
@@ -160,13 +161,14 @@ fn sampleFrame(cell: vec2f, pf: vec3f, dv: vec3f, weight: f32) -> Sample {
   let df = max(dot(dv, f), 0.05);
   let pk = pf - dv * (dot(pf, f) / df);
   var q = vec2f(dot(pk, r), dot(pk, up)) / (2.0 * u.radius) + 0.5;
+  let lod = clamp(log2(max(length(dpdx(q)), length(dpdy(q))) * f32(textureDimensions(albedoTex).x) / u.grid), 0.0, 3.0);
   if (hasFlag(4u)) {
-    let depth = textureSampleLevel(ndTex, samp, atlasUV(cell, q), 0.0).a;
+    let depth = textureSampleLevel(ndTex, samp, atlasUV(cell, q), lod).a;
     q = q + vec2f(dot(dv, r), dot(dv, up)) / df * (0.5 - depth);
   }
   let inside = select(0.0, 1.0, all(q >= vec2f(0.0)) && all(q <= vec2f(1.0)));
-  let col = textureSampleLevel(albedoTex, samp, atlasUV(cell, q), 0.0);
-  let nd = textureSampleLevel(ndTex, samp, atlasUV(cell, q), 0.0);
+  let col = textureSampleLevel(albedoTex, samp, atlasUV(cell, q), lod);
+  let nd = textureSampleLevel(ndTex, samp, atlasUV(cell, q), lod);
   return Sample(col.rgb, col.a * inside * weight, nd.rgb * 2.0 - 1.0);
 }
 
@@ -327,13 +329,14 @@ void sampleFrame(vec2 cell, vec3 dv, float weight, out vec3 rgb, out float a, ou
   float df = max(dot(dv, f), 0.05);
   vec3 pk = pf - dv * (dot(pf, f) / df);
   vec2 q = vec2(dot(pk, r), dot(pk, up)) / (2.0 * radius) + 0.5;
+  float lod = clamp(log2(max(length(dFdx(q)), length(dFdy(q))) * float(textureSize(albedoTex, 0).x) / grid), 0.0, 3.0);
   if ((flags & 4) != 0) {
-    float depth = textureLod(ndTex, atlasUV(cell, q), 0.0).a;
+    float depth = textureLod(ndTex, atlasUV(cell, q), lod).a;
     q += vec2(dot(dv, r), dot(dv, up)) / df * (0.5 - depth);
   }
   float inside = all(greaterThanEqual(q, vec2(0.0))) && all(lessThanEqual(q, vec2(1.0))) ? 1.0 : 0.0;
-  vec4 col = textureLod(albedoTex, atlasUV(cell, q), 0.0);
-  vec4 nd = textureLod(ndTex, atlasUV(cell, q), 0.0);
+  vec4 col = textureLod(albedoTex, atlasUV(cell, q), lod);
+  vec4 nd = textureLod(ndTex, atlasUV(cell, q), lod);
   rgb = col.rgb; a = col.a * inside * weight; n = nd.rgb * 2.0 - 1.0;
 }
 void main() {

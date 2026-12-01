@@ -27,3 +27,4 @@
 - 2026-11-30: Created. GLB + custom extension chosen over a new binary format.
 - 2026-11-30: Spec v1 draft, schema, analytic sample `spec/samples/tree.glb` + test vectors. Validator: 0 errors, 0 warnings. Strip/silhouette rules match kvyverse (alpha > 0.3).
 - 2026-11-30: Spec reviewed and accepted by the user. Done.
+- 2026-11-30: Spec v2 (`depth` atlas, pages, KTX2 only in v2) added for M07; v1 files stay valid.

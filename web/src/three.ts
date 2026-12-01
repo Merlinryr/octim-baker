@@ -6,8 +6,8 @@
  */
 import * as THREE from "three/webgpu";
 import {
-  Discard, Fn, abs, attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, clamp, cross, dot, float, floor,
-  int, ivec2, length, max, min, mix, modelWorldMatrix, modelWorldMatrixInverse, normalize, select, sqrt, step, texture,
+  Discard, Fn, abs, dFdx, dFdy, log2, attribute, cameraPosition, cameraViewMatrix, clamp, cross, dot, float, floor,
+  int, ivec2, length, max, min, mix, modelNormalMatrix, modelWorldMatrixInverse, normalize, property, select, sqrt, step, texture,
   textureLoad, uniform, varyingProperty, vec2, vec3, vec4,
 } from "three/tsl";
 import { cardIndices, cardVertices } from "./card";
@@ -22,6 +22,8 @@ export interface ImpostorMaterialOptions {
   strips?: boolean;
   /** One depth-parallax step (default true). */
   parallax?: boolean;
+  /** Debug: fill the whole card, green where alpha passes, red elsewhere (default false). */
+  debugCard?: boolean;
 }
 
 /** GLTFLoader plugin: `new GLTFLoader().register((parser) => new OctimLoaderPlugin(parser))`. */
@@ -99,9 +101,9 @@ export function setInstances(mesh: THREE.Mesh, data: Float32Array) {
 }
 
 export function createImpostorMaterial(impostor: Impostor, images: ImpostorTextures, options: ImpostorMaterialOptions = {}) {
-  const { blend = true, strips = true, parallax = true } = options;
+  const { blend = true, strips = true, parallax = true, debugCard = false } = options;
   const n = impostor.grid, n1 = n - 1, hemi = impostor.layout === "hemi";
-  const R = uniform(impostor.radius), cutoff = uniform(impostor.alphaCutoff), lightDir = uniform(new THREE.Vector3(0.4, 1, 0.3));
+  const R = uniform(impostor.radius), cutoff = uniform(impostor.alphaCutoff);
 
   // strip table as floats (WebGPU cannot read integer textures through TSL): texel (view k, row) = (left, right, silhouette)
   const table = new Float32Array(n * n * 8 * 4);
@@ -112,8 +114,8 @@ export function createImpostorMaterial(impostor: Impostor, images: ImpostorTextu
   const atlas = (image: ImageBitmap | THREE.Texture, colorSpace: string) => { // spec §4.5: no premultiplication, top row first
     if (image instanceof THREE.Texture) return image; // already set up by its loader (KTX2: colour space from the file)
     const t = new THREE.Texture(image);
-    Object.assign(t, { flipY: false, premultiplyAlpha: false, generateMipmaps: false, colorSpace, needsUpdate: true,
-      minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+    Object.assign(t, { flipY: false, premultiplyAlpha: false, generateMipmaps: true, colorSpace, needsUpdate: true,
+      minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter });
     return t;
   };
   const albedoTex = atlas(images.albedo, THREE.SRGBColorSpace), ndTex = atlas(images.normalDepth, THREE.NoColorSpace);
@@ -209,17 +211,18 @@ export function createImpostorMaterial(impostor: Impostor, images: ImpostorTextu
     }
     const p = rightC.mul(xs.mul(2).sub(1).mul(R)).add(upC.mul(ys.mul(2).sub(1).mul(R))).toVar();
     vPf.assign(p); vCam.assign(camO); vA.assign(a); vB.assign(b); vC.assign(c); vW.assign(w);
-    return cameraProjectionMatrix.mul(cameraViewMatrix).mul(modelWorldMatrix).mul(vec4(inst.xyz.add(p.mul(inst.w)), 1));
+    return inst.xyz.add(p.mul(inst.w)); // local position: three's lights, fog and shadows see the card where it is
   });
 
-  const atlasAt = (tex: THREE.Texture, cell: N, q: N): N => {
+  const S = (albedoTex.image as { width: number }).width / P; // cell size in texels
+  const atlasAt = (tex: THREE.Texture, cell: N, q: N, lod: N): N => {
     const c = clamp(q, vec2(0.002), vec2(0.998));
     const ci: N = floor(cell.add(0.5)).toVar(); // cells arrive interpolated: round before picking the page
     const page: N = floor(ci.div(P)).toVar(), local: N = ci.sub(page.mul(P));
-    const s = texture(tex, vec2(local.x.add(c.x).div(P), float(1).sub(local.y.add(c.y).div(P)))).level(float(0));
+    const s = texture(tex, vec2(local.x.add(c.x).div(P), float(1).sub(local.y.add(c.y).div(P)))).level(lod);
     return paged ? s.depth(int(page.y.mul(PN).add(page.x))) : s;
   };
-  const depthAt = (cell: N, q: N): N => (depthTex ? atlasAt(depthTex, cell, q).r : atlasAt(ndTex, cell, q).a);
+  const depthAt = (cell: N, q: N, lod: N): N => (depthTex ? atlasAt(depthTex, cell, q, lod).r : atlasAt(ndTex, cell, q, lod).a);
   const sampleFrame = (cell: N, dv: N, weight: N) => {
     const f = frameDir(cell).toVar();
     const r = frameRight(f).toVar();
@@ -227,29 +230,36 @@ export function createImpostorMaterial(impostor: Impostor, images: ImpostorTextu
     const df = max(dot(dv, f), 0.05).toVar();
     const pk = vPf.sub(dv.mul(dot(vPf, f).div(df)));
     const q = vec2(dot(pk, r), dot(pk, up)).div(R.mul(2)).add(0.5).toVar();
+    const lod = clamp(log2(max(length(dFdx(q)), length(dFdy(q))).mul(S)), 0, 3).toVar(); // spec §4.5: before the shift
     if (parallax) {
-      const depth = depthAt(cell, q);
+      const depth = depthAt(cell, q, lod);
       q.assign(q.add(vec2(dot(dv, r), dot(dv, up)).div(df).mul(float(0.5).sub(depth))));
     }
     const inside = step(0, q.x).mul(step(0, q.y)).mul(step(q.x, 1)).mul(step(q.y, 1));
-    const col = atlasAt(albedoTex, cell, q).toVar();
-    const nd = atlasAt(ndTex, cell, q);
+    const col = atlasAt(albedoTex, cell, q, lod).toVar();
+    const nd = atlasAt(ndTex, cell, q, lod);
     return { rgb: col.rgb, a: col.a.mul(inside).mul(weight).toVar(), n: nd.rgb.mul(2).sub(1) };
   };
 
+  const normal = property("vec3", "octimNormal"); // view space, written by the colour pass
   const fragment = Fn(() => {
     const dv = normalize(vCam.sub(vPf)).toVar();
     const sa = sampleFrame(vA, dv, vW.x), sb = sampleFrame(vB, dv, vW.y), sc = sampleFrame(vC, dv, vW.z);
     const alpha = sa.a.add(sb.a).add(sc.a).toVar();
+    if (debugCard) return vec4(select(alpha.greaterThanEqual(cutoff), vec3(0.2, 0.9, 0.3), vec3(0.9, 0.2, 0.2)), 1);
     Discard(alpha.lessThan(cutoff));
     const rgb = sa.rgb.mul(sa.a).add(sb.rgb.mul(sb.a)).add(sc.rgb.mul(sc.a)).div(alpha);
     const nrm = normalize(sa.n.mul(sa.a).add(sb.n.mul(sb.a)).add(sc.n.mul(sc.a)).add(vec3(0, 0.0001, 0)));
-    return vec4(rgb.mul(max(dot(nrm, normalize(lightDir)), 0).mul(0.8).add(0.35)), 1); // linear; three encodes output
+    normal.assign(cameraViewMatrix.mul(vec4(modelNormalMatrix.mul(nrm), 0)).xyz); // baked normals are object space
+    return vec4(rgb, 1);
   });
 
-  const material = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide });
-  material.vertexNode = vertex();
-  material.colorNode = fragment();
-  material.userData.octim = { lightDir, cutoff };
+  // lit by the scene like any mesh. shortcut: lights hit the card plane, not the parallax surface (point lights within ~R are off)
+  const material = debugCard ? new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide })
+    : new THREE.MeshStandardNodeMaterial({ side: THREE.DoubleSide, roughness: 1, metalness: 0 });
+  material.positionNode = vertex();
+  material.colorNode = fragment(); // built before normalNode (NodeMaterial.setup), so it can fill `normal`
+  material.normalNode = normalize(normal);
+  material.userData.octim = { cutoff };
   return material;
 }
